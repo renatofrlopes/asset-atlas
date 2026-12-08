@@ -1,3 +1,7 @@
+pub mod config;
+pub mod index;
+pub mod vault;
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
