@@ -1,0 +1,221 @@
+//! Epic login: authorization-code capture and session persistence.
+use egs_api::api::types::account::UserData;
+
+pub const LOGIN_URL: &str = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
+const KEYRING_SERVICE: &str = "fab-multi-downloader";
+const KEYRING_USER: &str = "epic-session";
+
+/// Extracts the authorization code from the redirect page body
+/// (`{"authorizationCode": "..."}`) or a bare 32-hex code.
+pub fn extract_auth_code(body: &str) -> Option<String> {
+    let t = body.trim();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
+        return v
+            .get("authorizationCode")
+            .and_then(|c| c.as_str())
+            .filter(|c| !c.is_empty())
+            .map(str::to_string);
+    }
+    (t.len() == 32 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| t.to_string())
+}
+
+/// Serializes only what is needed to resume a session via refresh token.
+pub fn slim_session(u: &UserData) -> String {
+    const KEEP: [&str; 4] = ["refresh_token", "refresh_expires_at", "account_id", "displayName"];
+    let mut v = serde_json::to_value(u).unwrap_or_default();
+    if let Some(obj) = v.as_object_mut() {
+        obj.retain(|k, val| KEEP.contains(&k.as_str()) && !val.is_null());
+    }
+    v.to_string()
+}
+
+pub fn restore_session(json: &str) -> Option<UserData> {
+    let u: UserData = serde_json::from_str(json).ok()?;
+    u.refresh_token().is_some().then_some(u)
+}
+
+pub trait SessionStore: Send + Sync {
+    fn load(&self) -> Option<String>;
+    fn save(&self, json: &str);
+    fn clear(&self);
+}
+
+pub struct KeyringStore;
+
+impl SessionStore for KeyringStore {
+    fn load(&self) -> Option<String> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).ok()?.get_password().ok()
+    }
+    fn save(&self, json: &str) {
+        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
+            if let Err(err) = e.set_password(json) {
+                log::error!("failed to store session: {err}");
+            }
+        }
+    }
+    fn clear(&self) {
+        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
+            let _ = e.delete_credential();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_code_from_redirect_json() {
+        assert_eq!(
+            extract_auth_code(r#"{"redirectUrl":"x","authorizationCode":"abc123","sid":null}"#),
+            Some("abc123".into())
+        );
+    }
+
+    #[test]
+    fn extract_code_rejects_null() {
+        assert_eq!(extract_auth_code(r#"{"redirectUrl":"x","authorizationCode":null}"#), None);
+        assert_eq!(extract_auth_code("hello"), None);
+    }
+
+    #[test]
+    fn extract_code_bare_hex() {
+        assert_eq!(
+            extract_auth_code("  0123456789abcdef0123456789ABCDEF\n"),
+            Some("0123456789abcdef0123456789ABCDEF".into())
+        );
+    }
+
+    #[test]
+    fn session_roundtrip_keeps_refresh_drops_access() {
+        let big = "x".repeat(1500);
+        let full: UserData = serde_json::from_value(serde_json::json!({
+            "access_token": big,
+            "refresh_token": "r-tok",
+            "refresh_expires_at": "2030-01-01T00:00:00Z",
+            "account_id": "acc",
+            "displayName": "player"
+        }))
+        .unwrap();
+        let s = slim_session(&full);
+        assert!(s.len() < 2560);
+        assert!(!s.contains(&big));
+        let back = restore_session(&s).unwrap();
+        assert_eq!(back.refresh_token(), Some("r-tok"));
+        assert_eq!(back.account_id.as_deref(), Some("acc"));
+        assert_eq!(back.display_name.as_deref(), Some("player"));
+        assert!(back.refresh_expires_at.is_some());
+        assert_eq!(restore_session("garbage"), None);
+    }
+}
+
+// ───────────────────────── Tauri commands ─────────────────────────
+
+use crate::state::AppState;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+const CAPTURE_HOST: &str = "fabmd.localhost";
+const CAPTURE_SCRIPT: &str = r#"(function () {
+  if (!location.hostname.endsWith('epicgames.com') || !location.pathname.startsWith('/id/api/redirect')) return;
+  var go = function () {
+    try {
+      var j = JSON.parse(document.body.innerText);
+      if (j && j.authorizationCode) location.href = 'https://fabmd.localhost/code?c=' + encodeURIComponent(j.authorizationCode);
+    } catch (e) {}
+  };
+  if (document.readyState !== 'loading') go(); else document.addEventListener('DOMContentLoaded', go);
+})();"#;
+
+fn display_name(u: &UserData) -> String {
+    u.display_name.clone().unwrap_or_else(|| "Epic user".into())
+}
+
+/// Returns the display name when a session is active, restoring it from the store if needed.
+#[tauri::command]
+pub async fn auth_status(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let mut egs = state.egs.lock().await;
+    if egs.is_logged_in() {
+        return Ok(Some(display_name(&egs.user_details())));
+    }
+    let Some(saved) = state.session.load().and_then(|s| restore_session(&s)) else {
+        return Ok(None);
+    };
+    egs.set_user_details(saved);
+    if egs.login().await {
+        let u = egs.user_details();
+        state.session.save(&slim_session(&u));
+        Ok(Some(display_name(&u)))
+    } else {
+        state.session.clear();
+        *egs = egs_api::EpicGames::new();
+        Ok(None)
+    }
+}
+
+pub async fn complete_login(app: &AppHandle, code: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let mut egs = state.egs.lock().await;
+    match egs.try_auth_code(None, Some(code)).await {
+        Ok(true) => {
+            let u = egs.user_details();
+            state.session.save(&slim_session(&u));
+            let name = display_name(&u);
+            let _ = app.emit("auth-changed", Some(name.clone()));
+            Ok(name)
+        }
+        Ok(false) => Err("Epic rejected the authorization code. Codes expire quickly; get a new one.".into()),
+        Err(e) => Err(format!("Login failed: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn submit_auth_code(app: AppHandle, code: String) -> Result<String, String> {
+    let code = extract_auth_code(&code).ok_or("That doesn't look like an authorization code.")?;
+    complete_login(&app, code).await
+}
+
+#[tauri::command]
+pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("epic-login") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let handle = app.clone();
+    WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(LOGIN_URL.parse().unwrap()))
+        .title("Sign in to Epic Games")
+        .inner_size(520.0, 760.0)
+        .initialization_script(CAPTURE_SCRIPT)
+        .on_navigation(move |url| {
+            if url.host_str() != Some(CAPTURE_HOST) {
+                return true;
+            }
+            let code = url.query_pairs().find(|(k, _)| k == "c").map(|(_, v)| v.to_string());
+            let h = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = h.get_webview_window("epic-login") {
+                    let _ = w.close();
+                }
+                let res = match code {
+                    Some(c) => complete_login(&h, c).await.map(|_| ()),
+                    None => Err("No authorization code found.".into()),
+                };
+                if let Err(e) = res {
+                    let _ = h.emit("auth-error", e);
+                }
+            });
+            false
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let mut egs = state.egs.lock().await;
+    let _ = egs.logout().await;
+    *egs = egs_api::EpicGames::new();
+    state.session.clear();
+    let _ = app.emit("auth-changed", None::<String>);
+    Ok(())
+}
