@@ -1,5 +1,8 @@
 pub mod auth;
 pub mod config;
+pub mod error;
+pub mod library;
+pub mod manifest;
 pub mod index;
 pub mod state;
 pub mod vault;
@@ -13,6 +16,9 @@ pub fn run() {
             auth::submit_auth_code,
             auth::open_login_window,
             auth::logout,
+            library::get_library,
+            library::get_vault,
+            library::set_vault,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

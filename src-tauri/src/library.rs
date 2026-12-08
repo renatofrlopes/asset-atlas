@@ -1,0 +1,189 @@
+//! Fab library listing, merged with local VaultCache state.
+use crate::index::DownloadIndex;
+use crate::vault::{LocalFolder, match_local};
+use egs_api::api::types::fab_library::FabLibrary;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetVersion {
+    pub artifact_id: String,
+    pub engine_versions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryItem {
+    pub asset_id: String,
+    pub namespace: String,
+    pub title: String,
+    pub thumbnail: Option<String>,
+    pub versions: Vec<AssetVersion>,
+    pub downloaded: Vec<String>,
+}
+
+fn strip_ue(v: &str) -> String {
+    v.strip_prefix("UE_").unwrap_or(v).to_string()
+}
+
+pub fn to_library_items(lib: &FabLibrary, local: &[LocalFolder], index: &DownloadIndex) -> Vec<LibraryItem> {
+    let mut items: Vec<LibraryItem> = lib
+        .results
+        .iter()
+        .map(|a| {
+            let mut downloaded: Vec<String> = match_local(&a.title, local).iter().map(|f| f.engine_version.clone()).collect();
+            if let Some(e) = index.0.get(&a.asset_id) {
+                let present = local.iter().any(|f| f.path.file_name().is_some_and(|n| n.to_string_lossy() == e.folder));
+                if present {
+                    downloaded.push(e.engine_version.clone());
+                }
+            }
+            downloaded.sort_by_key(|v| version_key(v));
+            downloaded.dedup();
+            let thumbnail = a
+                .images
+                .iter()
+                .find(|i| i.type_field.contains("Thumbnail"))
+                .or_else(|| a.images.first())
+                .map(|i| i.url.clone());
+            LibraryItem {
+                asset_id: a.asset_id.clone(),
+                namespace: a.asset_namespace.clone(),
+                title: a.title.clone(),
+                thumbnail,
+                versions: a
+                    .project_versions
+                    .iter()
+                    .map(|p| AssetVersion {
+                        artifact_id: p.artifact_id.clone(),
+                        engine_versions: p.engine_versions.iter().map(|v| strip_ue(v)).collect(),
+                    })
+                    .collect(),
+                downloaded,
+            }
+        })
+        .collect();
+    items.sort_by_key(|i| i.title.to_lowercase());
+    items
+}
+
+/// Parses "5.10" into (5, 10) for numeric comparison.
+pub fn version_key(v: &str) -> (u32, u32) {
+    let mut it = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0))
+}
+
+pub fn newest_engine(item: &LibraryItem) -> Option<(String, String)> {
+    item.versions
+        .iter()
+        .flat_map(|v| v.engine_versions.iter().map(move |e| (v.artifact_id.clone(), e.clone())))
+        .max_by_key(|(_, e)| version_key(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egs_api::api::types::fab_library::{FabAsset, Image, ProjectVersion};
+    use std::path::PathBuf;
+
+    fn lib() -> FabLibrary {
+        let mut a = FabAsset::default();
+        a.asset_id = "id1".into();
+        a.asset_namespace = "ns".into();
+        a.title = "Junk Cars".into();
+        a.images = vec![
+            Image { type_field: "Featured".into(), url: "f.png".into(), ..Default::default() },
+            Image { type_field: "Thumbnail".into(), url: "t.png".into(), ..Default::default() },
+        ];
+        a.project_versions = vec![ProjectVersion {
+            artifact_id: "art1".into(),
+            engine_versions: vec!["UE_5.6".into(), "UE_5.7".into()],
+            ..Default::default()
+        }];
+        let mut b = FabAsset::default();
+        b.asset_id = "id2".into();
+        b.title = "alpha pack".into();
+        FabLibrary { results: vec![a, b], ..Default::default() }
+    }
+
+    #[test]
+    fn maps_library_and_marks_downloaded() {
+        let local = vec![LocalFolder { path: PathBuf::from("x"), title_key: "junkcars".into(), engine_version: "5.6".into() }];
+        let items = to_library_items(&lib(), &local, &DownloadIndex::default());
+        assert_eq!(items[0].title, "alpha pack");
+        let j = &items[1];
+        assert_eq!(j.downloaded, vec!["5.6".to_string()]);
+        assert_eq!(j.versions[0].engine_versions, vec!["5.6".to_string(), "5.7".to_string()]);
+        assert_eq!(j.thumbnail.as_deref(), Some("t.png"));
+        assert!(items[0].downloaded.is_empty());
+    }
+
+    #[test]
+    fn newest_engine_numeric() {
+        let item = LibraryItem {
+            asset_id: "a".into(),
+            namespace: "n".into(),
+            title: "t".into(),
+            thumbnail: None,
+            versions: vec![
+                AssetVersion { artifact_id: "A".into(), engine_versions: vec!["5.9".into()] },
+                AssetVersion { artifact_id: "B".into(), engine_versions: vec!["5.10".into(), "5.2".into()] },
+            ],
+            downloaded: vec![],
+        };
+        assert_eq!(newest_engine(&item), Some(("B".into(), "5.10".into())));
+    }
+}
+
+// ───────────────────────── Tauri commands ─────────────────────────
+
+use crate::state::AppState;
+use crate::vault::{detect_vault, scan_vault};
+use std::path::PathBuf;
+use tauri::State;
+
+pub fn effective_vault(state: &AppState) -> Option<PathBuf> {
+    let over = state.config.lock().unwrap().vault_override.clone();
+    over.or_else(|| detect_vault(&dirs::data_local_dir()?))
+}
+
+fn cache_path(state: &AppState) -> PathBuf {
+    state.data_dir.join("library.json")
+}
+
+pub fn load_cached_library(state: &AppState) -> Option<FabLibrary> {
+    serde_json::from_str(&std::fs::read_to_string(cache_path(state)).ok()?).ok()
+}
+
+pub fn build_items(state: &AppState, lib: &FabLibrary) -> Vec<LibraryItem> {
+    let local = effective_vault(state).map(|v| scan_vault(&v)).unwrap_or_default();
+    to_library_items(lib, &local, &DownloadIndex::load(&state.data_dir))
+}
+
+#[tauri::command]
+pub async fn get_library(state: State<'_, AppState>, refresh: bool) -> Result<Vec<LibraryItem>, String> {
+    if !refresh {
+        if let Some(lib) = load_cached_library(&state) {
+            return Ok(build_items(&state, &lib));
+        }
+    }
+    let lib = {
+        let mut egs = state.egs.lock().await;
+        let account = crate::auth::ensure_session(&state, &mut egs).await.map_err(|e| e.to_string())?;
+        egs.try_fab_library_items(account).await.map_err(|e| format!("Could not load the Fab library: {e}"))?
+    };
+    let _ = crate::config::write_json(&state.data_dir, "library.json", &lib);
+    Ok(build_items(&state, &lib))
+}
+
+#[tauri::command]
+pub fn get_vault(state: State<'_, AppState>) -> Option<String> {
+    effective_vault(&state).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub fn set_vault(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.vault_override = Some(PathBuf::from(path));
+    cfg.save(&state.data_dir).map_err(|e| e.to_string())
+}

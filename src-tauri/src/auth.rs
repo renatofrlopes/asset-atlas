@@ -219,3 +219,14 @@ pub async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
     let _ = app.emit("auth-changed", None::<String>);
     Ok(())
 }
+
+/// Makes sure the access token is valid, refreshing it if needed.
+pub async fn ensure_session(state: &AppState, egs: &mut egs_api::EpicGames) -> Result<String, crate::error::AppError> {
+    if !egs.is_logged_in() {
+        if !egs.login().await {
+            return Err(crate::error::AppError::NotLoggedIn);
+        }
+        state.session.save(&slim_session(&egs.user_details()));
+    }
+    egs.user_details().account_id.ok_or(crate::error::AppError::NotLoggedIn)
+}
