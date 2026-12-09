@@ -291,6 +291,10 @@ pub(crate) async fn download_free(
         g = state.asset_locks.lock(lock) => g,
     };
     let dir = folder::size_dir(root, lib, &item.id, &plan.resolved_size)?;
+    // Another job may have finished this size while this one waited for the lock.
+    if folder::is_complete(&dir) {
+        return Ok(());
+    }
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(folder::INCOMPLETE), b"").await?;
     let total: u64 = plan.files.iter().filter_map(|f| f.size).sum();

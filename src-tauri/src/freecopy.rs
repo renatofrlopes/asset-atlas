@@ -108,7 +108,12 @@ pub fn plan_actions(files: &[String], e: Engine) -> Vec<Action> {
     let mut out = Vec::new();
     for f in files {
         let name = f.rsplit('/').next().unwrap_or(f);
-        if name == folder::DONE || name == folder::INCOMPLETE {
+        // `.blend` (ambientCG ships one with every material): Unity and Godot try to import it
+        // through Blender and report errors; Unreal ignores it.
+        if name == folder::DONE
+            || name == folder::INCOMPLETE
+            || split_ext(f).1.eq_ignore_ascii_case("blend")
+        {
             continue;
         }
         let same = |dst: String, flip| Action {
@@ -420,6 +425,14 @@ async fn free_add(
             plan.resolved_size
         }
     };
+    // Hold the asset-size lock while copying, so a download of the same size can't rewrite
+    // the files underneath.
+    let lock = free::queue_key(p.lib, &p.item.id, &size);
+    let state = app.state::<AppState>();
+    let _guard = tokio::select! {
+        _ = tok.cancelled() => return Err(AppError::Cancelled),
+        g = state.asset_locks.lock(&lock) => g,
+    };
     let src = size_folder(p, &size)?;
     let dst = dest_dir(&p.project, p.lib, &p.item.id);
     let engine = p.project.engine;
@@ -579,7 +592,7 @@ mod tests {
     fn ambientcg_material_with_blend_file_still_renames() {
         let f = files(&["Rock_1K-PNG.blend", "Rock_1K-PNG_NormalGL.png"]);
         assert_eq!(
-            plan_actions(&f, Engine::Unreal)[1],
+            plan_actions(&f, Engine::Unreal)[0],
             act("Rock_1K-PNG_NormalGL.png", "Rock_1K-PNG_NormalDX.png", true)
         );
     }
@@ -762,5 +775,16 @@ mod tests {
             done_message("G", Engine::Godot, 0),
             "Added to G. It's imported when you switch back to the editor."
         );
+    }
+
+    #[test]
+    fn blend_files_left_out() {
+        let f = files(&["Rock_1K-PNG.blend", "Rock_1K-PNG_Color.png"]);
+        for e in [Engine::Unreal, Engine::Unity, Engine::Godot] {
+            assert_eq!(
+                plan_actions(&f, e),
+                vec![act("Rock_1K-PNG_Color.png", "Rock_1K-PNG_Color.png", false)]
+            );
+        }
     }
 }
