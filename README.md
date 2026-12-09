@@ -51,9 +51,9 @@ Download the installer for your system from [Releases](../../releases).
 | macOS 11+ (Intel and Apple Silicon) | `…_universal.dmg` | Not notarized by Apple. Drag the app to Applications, then right-click it → **Open** the first time. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Fab Multi-Downloader.app"`. |
 | Linux x86_64 | `….AppImage` or `….deb` | AppImage: `chmod +x` it and run. Needs WebKitGTK 4.1 (present on current GNOME/KDE desktops). To stay signed in between launches you need a Secret Service keyring such as GNOME Keyring or KWallet; without one the app works but asks you to sign in each time. |
 
-The VaultCache and Unreal projects are found automatically where the Epic launcher and Unreal Editor
-keep their settings on Windows and macOS; the macOS locations are untested so far. Linux has no Epic
-launcher, so pick your VaultCache folder with **Change** the first time.
+Unreal projects are found automatically from the Unreal Editor's recent-projects list on every system.
+The VaultCache is found from the Epic launcher's settings on Windows and macOS (the macOS locations are
+untested so far). Linux has no Epic launcher, so pick your VaultCache folder with **Change** the first time.
 
 ## Using it
 

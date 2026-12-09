@@ -51,6 +51,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pick_project_exact_path_wins_on_case_sensitive_systems() {
+        use crate::platform::Os;
+        let p = |path: &str, name: &str| UeProject {
+            name: name.into(),
+            path: path.into(),
+            dir: String::new(),
+            engine_version: None,
+            last_opened: None,
+        };
+        // newest first: "Game" before "game"
+        let list = || {
+            vec![
+                p("/p/Game/Game.uproject", "Game"),
+                p("/p/game/game.uproject", "game"),
+            ]
+        };
+        assert_eq!(
+            pick_project(list(), "/p/game/game.uproject", Os::Linux)
+                .unwrap()
+                .name,
+            "game"
+        );
+        assert_eq!(
+            pick_project(list(), "/p/game/GAME.uproject", Os::Linux),
+            None
+        );
+        assert_eq!(
+            pick_project(list(), "/P/GAME/GAME.UPROJECT", Os::Windows)
+                .unwrap()
+                .name,
+            "Game"
+        );
+    }
+
     fn project() -> UeProject {
         UeProject {
             name: "Game".into(),
@@ -141,12 +176,27 @@ pub struct AddCheck {
     pub conflicts: usize,
 }
 
+/// The listed project the UI picked: exact path first; ignoring case only on Windows.
+pub fn pick_project(
+    list: Vec<UeProject>,
+    path: &str,
+    os: crate::platform::Os,
+) -> Option<UeProject> {
+    let exact = list
+        .iter()
+        .position(|p| Path::new(&p.path) == Path::new(path));
+    let i = exact.or_else(|| {
+        (os == crate::platform::Os::Windows)
+            .then(|| list.iter().position(|p| p.path.eq_ignore_ascii_case(path)))
+            .flatten()
+    })?;
+    list.into_iter().nth(i)
+}
+
 fn project_for(path: &str) -> Result<UeProject, String> {
     let roots = crate::platform::EpicRoots::current().ok_or("No home folder.")?;
-    crate::projects::discover(&roots, &[PathBuf::from(path)])
-        .into_iter()
-        .find(|p| p.path.eq_ignore_ascii_case(path) || Path::new(&p.path) == Path::new(path))
-        .ok_or_else(|| format!("Project not found: {path}"))
+    let list = crate::projects::discover(&roots, &[PathBuf::from(path)]);
+    pick_project(list, path, roots.os).ok_or_else(|| format!("Project not found: {path}"))
 }
 
 fn items_by_id(state: &AppState) -> Result<HashMap<String, LibraryItem>, String> {

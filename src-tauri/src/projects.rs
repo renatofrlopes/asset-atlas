@@ -250,7 +250,10 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
         assert_eq!(list[2].engine_version, None);
         assert_eq!(list[2].last_opened, None);
         // reported as the real on-disk folder (temp dirs may be short names or symlinks)
-        assert_eq!(PathBuf::from(&list[1].dir), on_disk(&old).unwrap().parent().unwrap());
+        assert_eq!(
+            PathBuf::from(&list[1].dir),
+            on_disk(&old).unwrap().parent().unwrap()
+        );
     }
 
     #[test]
