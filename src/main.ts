@@ -290,7 +290,8 @@ async function download(items: LibraryItem[]) {
   const rejected = await api.startDownloads(jobs);
   if (rejected.length) toast(`${rejected.length} already in the queue.`);
   state.selected.clear();
-  render();
+  // Only the rows change: redrawing the whole view would scroll the list back to the top.
+  renderTable();
 }
 
 async function verify(item: LibraryItem) {
@@ -664,7 +665,9 @@ function renderTable() {
           },
         })
       : null;
+  const keepScroll = tableHost.scrollTop;
   tableHost.replaceChildren(table, ...(more ? [more] : []));
+  tableHost.scrollTop = keepScroll;
 }
 
 /** A Fab row. `inAll`: for the All tab (no checkbox, categories shown, sign-in needed to act). */
@@ -771,68 +774,136 @@ const STATE_TEXT: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+// The download panel is built once and its rows are updated in place: with many parallel jobs,
+// progress events arrive many times a second, and rebuilding it each time swallowed clicks and
+// broke scrollbar drags. Redraws are batched to one per frame.
+const ROW_H = 41;
+const QUEUE_H_KEY = "queueHeight";
+type QueueRow = {
+  row: HTMLElement;
+  title: HTMLElement;
+  bar: HTMLProgressElement;
+  info: HTMLElement;
+  btnHost: HTMLElement;
+  btnKind: string;
+};
+const queueRows = new Map<string, QueueRow>();
+let queueList: HTMLElement | null = null;
+let queueCount: HTMLElement | null = null;
+let queueFrame = 0;
+
 function renderQueue() {
-  const jobs = [...state.jobs.values()];
-  if (!jobs.length) {
-    queueHost.replaceChildren();
-    return;
-  }
+  if (queueFrame) return;
+  queueFrame = requestAnimationFrame(() => {
+    queueFrame = 0;
+    drawQueue();
+  });
+}
+
+/** Largest panel height: half the window, less the panel's header. */
+const maxQueueHeight = () => Math.max(ROW_H, Math.floor(window.innerHeight / 2) - 40);
+
+function setQueueHeight(px: number) {
+  const h = Math.min(Math.max(px, ROW_H), maxQueueHeight());
+  queueHost.style.setProperty("--queue-h", `${h}px`);
+  return h;
+}
+
+function buildQueue() {
+  const saved = Number(localStorage.getItem(QUEUE_H_KEY));
+  if (saved) setQueueHeight(saved);
+  const grip = el("div", { className: "queue-grip", title: "Drag to resize" });
+  grip.onpointerdown = (e: PointerEvent) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startH = queueList?.getBoundingClientRect().height ?? 3 * ROW_H;
+    let h = startH;
+    grip.onpointermove = (m: PointerEvent) => (h = setQueueHeight(startH + (startY - m.clientY)));
+    grip.onpointerup = () => {
+      grip.onpointermove = null;
+      grip.onpointerup = null;
+      localStorage.setItem(QUEUE_H_KEY, String(h));
+    };
+  };
+  queueCount = el("strong");
   const clear = el("button", {
     textContent: "Clear finished",
     onclick: () => {
       for (const [k, v] of state.jobs) if (!isActive(v)) state.jobs.delete(k);
-      renderQueue();
+      drawQueue();
     },
   });
+  queueList = el("div", { className: "queue-list" });
+  queueRows.clear();
+  queueHost.replaceChildren(grip, el("div", { className: "queue-head" }, queueCount, clear), queueList);
+}
+
+function jobButton(p: Progress): { kind: string; node: HTMLElement | null } {
+  const ended = p.state === "failed" || p.state === "cancelled";
+  if (isActive(p))
+    return { kind: "cancel", node: el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.key) }) };
+  if (p.kind === "download" && ended)
+    return {
+      kind: "retry",
+      node: el("button", {
+        textContent: "Retry",
+        onclick: () => {
+          const item = state.items.find((i) => i.assetId === p.assetId);
+          if (item) void download([item]);
+        },
+      }),
+    };
+  if (p.kind === "free" && ended)
+    return { kind: "retry", node: el("button", { textContent: "Retry", onclick: () => retryFree(p.key) }) };
+  return { kind: "none", node: null };
+}
+
+function drawQueue() {
+  const jobs = [...state.jobs.values()];
+  if (!jobs.length) {
+    queueHost.replaceChildren();
+    queueList = null;
+    queueRows.clear();
+    return;
+  }
+  if (!queueList || !queueHost.contains(queueList)) buildQueue();
   const active = jobs.filter(isActive).length;
-  const list = el("div", { className: "queue-list" });
-  const keepScroll = queueHost.querySelector(".queue-list")?.scrollTop ?? 0;
-  queueHost.replaceChildren(
-    el(
-      "div",
-      { className: "queue-head" },
-      el("strong", { textContent: `Downloads (${active} active, ${jobs.length - active} finished)` }),
-      clear,
-    ),
-    list,
-  );
-  list.append(
-    ...jobs.map((p) => {
-      const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
-      const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
-      const info =
-        (p.state === "downloading" || p.state === "copying") && p.totalBytes
-          ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
-          : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
-      const item = state.items.find((i) => i.assetId === p.assetId);
-      const ended = p.state === "failed" || p.state === "cancelled";
-      const btn = isActive(p)
-        ? el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.key) })
-        : p.kind === "download" && ended
-          ? el("button", {
-              textContent: "Retry",
-              onclick: () => item && download([item]),
-            })
-          : p.kind === "free" && ended
-            ? el("button", { textContent: "Retry", onclick: () => retryFree(p.key) })
-            : null;
-      return el(
-        "div",
-        { className: `job ${p.state}` },
-        el("span", {
-          className: "job-title",
-          textContent:
-            p.kind === "free"
-              ? `${p.title} (${p.engineVersion})`
-              : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`,
-        }),
-        bar,
-        el("span", { className: "job-info", textContent: info }),
-        btn,
-      );
-    }),
-  );
-  list.scrollTop = keepScroll;
+  queueCount!.textContent = `Downloads (${active} active, ${jobs.length - active} finished)`;
+  for (const [k, r] of queueRows)
+    if (!state.jobs.has(k)) {
+      r.row.remove();
+      queueRows.delete(k);
+    }
+  for (const p of jobs) {
+    let r = queueRows.get(p.key);
+    if (!r) {
+      const title = el("span", { className: "job-title" });
+      const bar = el("progress", { max: 100 });
+      const info = el("span", { className: "job-info" });
+      const btnHost = el("span");
+      const row = el("div", {}, title, bar, info, btnHost);
+      r = { row, title, bar, info, btnHost, btnKind: "" };
+      queueRows.set(p.key, r);
+      queueList!.append(row);
+    }
+    const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
+    r.row.className = `job ${p.state}`;
+    r.title.textContent =
+      p.kind === "free"
+        ? `${p.title} (${p.engineVersion})`
+        : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`;
+    r.bar.value = p.state === "done" ? 100 : pct;
+    r.info.textContent =
+      (p.state === "downloading" || p.state === "copying") && p.totalBytes
+        ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
+        : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
+    const b = jobButton(p);
+    if (b.kind !== r.btnKind) {
+      r.btnKind = b.kind;
+      r.btnHost.replaceChildren(...(b.node ? [b.node] : []));
+    }
+  }
 }
 
 /** Retries a free-library row; its key is `<library>:<id>:<size>`. */
