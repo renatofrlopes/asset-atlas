@@ -180,7 +180,7 @@ Screens (dark theme, dense table):
 
 - [ ] **Step 1:** Implement `api.ts` and the views.
 - [ ] **Step 2:** `npm run build` → no TypeScript errors.
-- [ ] **Step 3:** `npm run tauri dev`; check with mock-free real backend: login view appears; after login, library loads, search filters, vault path matches `D:\Epic\VaultCache`, the three existing Vehicles VOL titles show ✔.
+- [ ] **Step 3:** `npm run tauri dev`; check with mock-free real backend: login view appears; after login, library loads, search filters, vault path matches the launcher's configured VaultCache, the three existing Vehicles VOL titles show ✔.
 - [ ] **Step 4:** Commit `feat: library, queue and verify UI`.
 
 ### Task 8: End-to-end check and README

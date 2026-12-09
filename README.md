@@ -66,6 +66,7 @@ Requirements: Rust (stable, MSVC), Visual Studio C++ Build Tools, Node 20+, and 
 npm install
 npm run tauri dev      # run in development
 npm run tauri build    # installer in src-tauri\target\release\bundle\nsis\
+.\scripts\build-release.ps1   # same, without embedding your user folder paths (use for releases)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # backend tests
 ```
 
