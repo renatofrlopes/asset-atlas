@@ -13,8 +13,7 @@ pub struct AppState {
     pub chunk_sem: std::sync::Arc<tokio::sync::Semaphore>,
     pub index_lock: std::sync::Mutex<()>,
     /// Serializes writes to one asset's cache folder across jobs.
-    pub asset_locks:
-        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    pub asset_locks: crate::download::AssetLocks,
 }
 
 impl AppState {

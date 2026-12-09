@@ -39,7 +39,10 @@ pub fn sha1_file(path: &Path) -> std::io::Result<String> {
 }
 
 pub fn check_file(root: &Path, f: &ManifestFile) -> FileStatus {
-    let p = root.join(&f.path);
+    // Paths escaping the asset folder are never read (download refuses them too).
+    let Ok(p) = crate::download::safe_join(root, &f.path) else {
+        return FileStatus::Missing;
+    };
     let Ok(meta) = std::fs::metadata(&p) else {
         return FileStatus::Missing;
     };
@@ -98,6 +101,18 @@ mod tests {
             size: data.len() as u64,
             parts: vec![],
         }
+    }
+
+    #[test]
+    fn check_file_never_reads_outside_root() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("asset");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(d.path().join("outside.bin"), b"secret").unwrap();
+        assert_eq!(
+            check_file(&root, &mf("../outside.bin", b"secret")),
+            FileStatus::Missing
+        );
     }
 
     fn setup() -> (tempfile::TempDir, Vec<ManifestFile>) {

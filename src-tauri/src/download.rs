@@ -600,6 +600,28 @@ mod tests {
         assert_eq!(peak.load(Ordering::SeqCst), 2);
     }
 
+    #[tokio::test]
+    async fn asset_locks_are_pruned_when_unused() {
+        let l = AssetLocks::default();
+        {
+            let _a = l.lock("x").await;
+            assert_eq!(l.len(), 1);
+        }
+        assert_eq!(l.len(), 0, "pruned after release");
+        let a = l.lock("x").await;
+        let waiter = l.lock("x");
+        tokio::pin!(waiter);
+        assert!(
+            futures::poll!(waiter.as_mut()).is_pending(),
+            "second job waits"
+        );
+        drop(a);
+        let b = waiter.await;
+        assert_eq!(l.len(), 1, "kept while held");
+        drop(b);
+        assert_eq!(l.len(), 0);
+    }
+
     #[test]
     fn meter_speed_ignores_skipped_bytes() {
         let t0 = Instant::now();
@@ -738,6 +760,48 @@ struct Progress<'a> {
 }
 
 /// Throttled byte-progress reporter (one event per 250 ms).
+/// One async lock per asset, created on demand and dropped once no job holds or waits on it.
+#[derive(Default)]
+pub struct AssetLocks(Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+impl AssetLocks {
+    /// Waits for the asset's lock; it's released (and pruned when unused) when the guard drops.
+    pub async fn lock(&self, asset_id: &str) -> AssetGuard<'_> {
+        let m = self
+            .0
+            .lock()
+            .unwrap()
+            .entry(asset_id.to_string())
+            .or_default()
+            .clone();
+        AssetGuard {
+            guard: Some(m.lock_owned().await),
+            locks: self,
+            id: asset_id.to_string(),
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+pub struct AssetGuard<'a> {
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    locks: &'a AssetLocks,
+    id: String,
+}
+
+impl Drop for AssetGuard<'_> {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut map = self.locks.0.lock().unwrap();
+        // Only the map's own reference left: nobody holds or waits on it.
+        if map.get(&self.id).is_some_and(|m| Arc::strong_count(m) == 1) {
+            map.remove(&self.id);
+        }
+    }
+}
+
 /// Bytes a job advanced by: fetched/written (counts toward speed) or already
 /// present and skipped (counts toward progress only).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -874,16 +938,9 @@ pub async fn ensure_downloaded(
         return Err(AppError::Cancelled);
     }
     let state = app.state::<AppState>();
-    let lock = state
-        .asset_locks
-        .lock()
-        .unwrap()
-        .entry(job.asset_id.clone())
-        .or_default()
-        .clone();
     let _asset_guard = tokio::select! {
         _ = tok.cancelled() => return Err(AppError::Cancelled),
-        g = lock.lock() => g,
+        g = state.asset_locks.lock(&job.asset_id) => g,
     };
     let job_ref = info;
     emit(app, job_ref, "fetchingManifest", 0, 0, 0, None);
