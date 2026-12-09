@@ -245,7 +245,14 @@ async fn run_copy_inner(
         .map_err(|e| AppError::Other(e.to_string()))??;
     let tracker = Tracker::new(plan.total_bytes);
     emit(app, info, "copying", 0, plan.total_bytes, 0, None);
-    let on_bytes = |n: u64| tracker.add(app, info, "copying", n);
+    let on_bytes = |n: u64| {
+        tracker.add(
+            app,
+            info,
+            "copying",
+            crate::download::Advance::Transferred(n),
+        )
+    };
     let out = copy_files(&src, &dst, &plan, policy, tok, &on_bytes).await?;
     let mut msg = format!("Copied {} file(s)", out.copied);
     if plan.identical > 0 {

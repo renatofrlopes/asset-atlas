@@ -139,7 +139,7 @@ pub async fn download_file(
     root: &Path,
     f: &ManifestFile,
     cancel: &CancellationToken,
-    on_bytes: &(dyn Fn(u64) + Send + Sync),
+    on_bytes: &(dyn Fn(Advance) + Send + Sync),
 ) -> Result<(), AppError> {
     use futures::StreamExt;
     use sha1::{Digest, Sha1};
@@ -152,7 +152,7 @@ pub async fn download_file(
         .map_err(|e| AppError::Other(e.to_string()))?;
     if status == crate::verify::FileStatus::Ok {
         f.parts.iter().for_each(|p| cache.release(&p.guid));
-        on_bytes(f.size);
+        on_bytes(Advance::Skipped(f.size));
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
@@ -187,7 +187,7 @@ pub async fn download_file(
         })?;
         out.write_all(slice).await?;
         hasher.update(slice);
-        on_bytes(p.size);
+        on_bytes(Advance::Transferred(p.size));
         cache.release(&p.guid);
     }
     out.flush().await?;
@@ -206,7 +206,7 @@ pub async fn download_asset(
     folder: &Path,
     files: &[&ManifestFile],
     cancel: &CancellationToken,
-    on_bytes: &(dyn Fn(u64) + Send + Sync),
+    on_bytes: &(dyn Fn(Advance) + Send + Sync),
 ) -> Result<(), AppError> {
     use futures::StreamExt;
     let marker = folder.join(crate::vault::INCOMPLETE_MARKER);
@@ -449,7 +449,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let bytes = AtomicUsize::new(0);
         let tok = CancellationToken::new();
-        let on = |n: u64| {
+        let on = |a: Advance| {
+            let (Advance::Transferred(n) | Advance::Skipped(n)) = a;
             bytes.fetch_add(n as usize, Ordering::SeqCst);
         };
         download_file(&c, d.path(), &files[0], &tok, &on)
@@ -499,7 +500,8 @@ mod tests {
         std::fs::create_dir_all(d.path().join("Content")).unwrap();
         std::fs::write(d.path().join("Content/x.bin"), &content).unwrap();
         let bytes = AtomicUsize::new(0);
-        let on = |n: u64| {
+        let on = |a: Advance| {
+            let (Advance::Transferred(n) | Advance::Skipped(n)) = a;
             bytes.fetch_add(n as usize, Ordering::SeqCst);
         };
         download_file(&c, d.path(), &files[0], &CancellationToken::new(), &on)
@@ -598,6 +600,21 @@ mod tests {
         assert_eq!(peak.load(Ordering::SeqCst), 2);
     }
 
+    #[test]
+    fn meter_speed_ignores_skipped_bytes() {
+        let t0 = Instant::now();
+        let mut m = Meter::new(t0);
+        // resume: 1 GB already on disk, reported instantly but not as speed
+        assert_eq!(m.advance(Advance::Skipped(1 << 30), t0), None);
+        let r = m.advance(Advance::Transferred(1 << 20), t0 + Duration::from_secs(1));
+        assert_eq!(r, Some(((1 << 30) + (1 << 20), 1 << 20)));
+        // throttled: under 250 ms since last report
+        assert_eq!(
+            m.advance(Advance::Transferred(10), t0 + Duration::from_millis(1100)),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn panicking_job_is_removed_and_reported() {
         let m = DownloadManager::new(1, tokio::runtime::Handle::current());
@@ -642,7 +659,6 @@ mod tests {
 
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -722,27 +738,64 @@ struct Progress<'a> {
 }
 
 /// Throttled byte-progress reporter (one event per 250 ms).
+/// Bytes a job advanced by: fetched/written (counts toward speed) or already
+/// present and skipped (counts toward progress only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Advance {
+    Transferred(u64),
+    Skipped(u64),
+}
+
+/// Progress and speed bookkeeping, reporting at most every 250 ms.
+pub struct Meter {
+    done: u64,
+    last_at: Instant,
+    last_done: u64,
+}
+
+impl Meter {
+    pub fn new(now: Instant) -> Self {
+        Meter {
+            done: 0,
+            last_at: now,
+            last_done: 0,
+        }
+    }
+    /// Returns `(done, bytes_per_sec)` when it's time to report.
+    pub fn advance(&mut self, a: Advance, now: Instant) -> Option<(u64, u64)> {
+        match a {
+            Advance::Transferred(n) => self.done += n,
+            Advance::Skipped(n) => {
+                self.done += n;
+                self.last_done += n;
+            }
+        }
+        let elapsed = now.saturating_duration_since(self.last_at);
+        if elapsed < Duration::from_millis(250) {
+            return None;
+        }
+        let speed = ((self.done - self.last_done) as f64 / elapsed.as_secs_f64()) as u64;
+        self.last_at = now;
+        self.last_done = self.done;
+        Some((self.done, speed))
+    }
+}
+
 pub struct Tracker {
-    done: AtomicU64,
-    last: Mutex<(Instant, u64)>,
+    meter: Mutex<Meter>,
     total: u64,
 }
 
 impl Tracker {
     pub fn new(total: u64) -> Self {
         Tracker {
-            done: AtomicU64::new(0),
-            last: Mutex::new((Instant::now(), 0)),
+            meter: Mutex::new(Meter::new(Instant::now())),
             total,
         }
     }
-    pub fn add(&self, app: &AppHandle, job: &JobInfo, state: &str, n: u64) {
-        let done = self.done.fetch_add(n, Ordering::Relaxed) + n;
-        let mut last = self.last.lock().unwrap();
-        let elapsed = last.0.elapsed();
-        if elapsed >= Duration::from_millis(250) {
-            let speed = ((done - last.1) as f64 / elapsed.as_secs_f64()) as u64;
-            *last = (Instant::now(), done);
+    pub fn add(&self, app: &AppHandle, job: &JobInfo, state: &str, a: Advance) {
+        let report = self.meter.lock().unwrap().advance(a, Instant::now());
+        if let Some((done, speed)) = report {
             emit(app, job, state, done, self.total, speed, None);
         }
     }
@@ -864,7 +917,7 @@ pub async fn ensure_downloaded(
         &files,
     );
     let tracker = Tracker::new(total);
-    let on_bytes = |n: u64| tracker.add(app, job_ref, "downloading", n);
+    let on_bytes = |a: Advance| tracker.add(app, job_ref, "downloading", a);
     emit(app, job_ref, "downloading", 0, total, 0, None);
     download_asset(&cache, &folder, &files, tok, &on_bytes).await?;
     {
