@@ -18,6 +18,8 @@ pub struct LibraryItem {
     pub namespace: String,
     pub title: String,
     pub thumbnail: Option<String>,
+    /// Category names, e.g. "Medieval".
+    pub categories: Vec<String>,
     pub versions: Vec<AssetVersion>,
     pub downloaded: Vec<String>,
     /// Engine versions whose folder exists but whose download never finished.
@@ -74,6 +76,7 @@ pub fn to_library_items(
                 namespace: a.asset_namespace.clone(),
                 title: a.title.clone(),
                 thumbnail,
+                categories: a.categories.iter().filter_map(|c| c.name.clone()).collect(),
                 versions: a
                     .project_versions
                     .iter()
@@ -120,6 +123,10 @@ mod tests {
         a.asset_id = "id1".into();
         a.asset_namespace = "ns".into();
         a.title = "Junk Cars".into();
+        a.categories = vec![egs_api::api::types::fab_library::Category {
+            id: "c1".into(),
+            name: Some("Medieval".into()),
+        }];
         a.images = vec![
             Image {
                 type_field: "Featured".into(),
@@ -144,6 +151,13 @@ mod tests {
             results: vec![a, b],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn maps_categories() {
+        let items = to_library_items(&lib(), &[], &DownloadIndex::default());
+        let junk = items.iter().find(|i| i.asset_id == "id1").unwrap();
+        assert_eq!(junk.categories, ["Medieval"]);
     }
 
     #[test]
@@ -209,6 +223,7 @@ mod tests {
             namespace: "n".into(),
             title: "t".into(),
             thumbnail: None,
+            categories: vec![],
             versions: vec![
                 AssetVersion {
                     artifact_id: "A".into(),
@@ -305,6 +320,12 @@ pub async fn get_library(
     };
     let _ = crate::config::write_json(&state.data_dir, "library.json", &lib);
     Ok(build_items(&state, &lib))
+}
+
+/// The cached library with local state, without touching the Epic session (works signed out).
+#[tauri::command(async)]
+pub fn get_cached_library(state: State<'_, AppState>) -> Option<Vec<LibraryItem>> {
+    load_cached_library(&state).map(|lib| build_items(&state, &lib))
 }
 
 #[tauri::command(async)]

@@ -182,6 +182,7 @@ mod tests {
             namespace: "n".into(),
             title: "t".into(),
             thumbnail: None,
+            categories: vec![],
             versions: vec![
                 AssetVersion {
                     artifact_id: "A".into(),

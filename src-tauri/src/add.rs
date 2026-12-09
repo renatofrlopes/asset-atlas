@@ -42,6 +42,7 @@ mod tests {
             namespace: "n".into(),
             title: "t".into(),
             thumbnail: None,
+            categories: vec![],
             versions: vec![AssetVersion {
                 artifact_id: "A".into(),
                 engine_versions: vec!["5.6".into(), "5.7".into(), "5.8".into()],

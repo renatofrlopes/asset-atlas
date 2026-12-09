@@ -14,6 +14,8 @@ pub struct AppState {
     pub index_lock: std::sync::Mutex<()>,
     /// Serializes writes to one asset's cache folder across jobs.
     pub asset_locks: crate::download::AssetLocks,
+    /// Search corpus, with the cache modified times it was built from.
+    pub search_corpus: std::sync::Mutex<Option<crate::search::Corpus>>,
 }
 
 impl AppState {
@@ -36,6 +38,7 @@ impl AppState {
             )),
             index_lock: std::sync::Mutex::new(()),
             asset_locks: Default::default(),
+            search_corpus: std::sync::Mutex::new(None),
         }
     }
 }

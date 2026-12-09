@@ -46,6 +46,8 @@ pub fn run() {
             auth::open_login_window,
             auth::logout,
             library::get_library,
+            library::get_cached_library,
+            search::search_all,
             library::get_vault,
             library::set_vault,
             verify::verify_asset,

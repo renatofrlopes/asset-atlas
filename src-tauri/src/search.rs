@@ -111,7 +111,7 @@ pub fn rank(query: &str, docs: &[Doc], sources: &[String]) -> Vec<Hit> {
     }
     let mut found: Vec<(u8, u8, String, &Doc)> = docs
         .iter()
-        .filter(|d| sources.iter().any(|s| *s == d.source))
+        .filter(|d| sources.contains(&d.source))
         .filter_map(|d| {
             let tier = if words.iter().all(|w| d.strong.contains(w)) {
                 1
@@ -136,6 +136,72 @@ pub fn rank(query: &str, docs: &[Doc], sources: &[String]) -> Vec<Hit> {
             tier,
         })
         .collect()
+}
+
+use std::path::Path;
+use std::time::SystemTime;
+
+use crate::state::AppState;
+use std::sync::Arc;
+
+const LIBS: [LibraryId; 2] = [LibraryId::PolyHaven, LibraryId::AmbientCg];
+
+/// A built corpus and the cache modified times it came from.
+pub type Corpus = (Vec<Option<SystemTime>>, Arc<Vec<Doc>>);
+
+fn cache_files(data_dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut v = vec![data_dir.join("library.json")];
+    v.extend(
+        LIBS.iter()
+            .map(|l| data_dir.join("catalogs").join(format!("{}.json", l.key()))),
+    );
+    v
+}
+
+/// Modified times of the caches the corpus is built from (library, then each catalog).
+pub fn corpus_key(data_dir: &Path) -> Vec<Option<SystemTime>> {
+    cache_files(data_dir)
+        .iter()
+        .map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+/// Every searchable asset from the cached Fab library and catalogs.
+pub fn build_corpus(data_dir: &Path) -> Vec<Doc> {
+    let mut docs = std::fs::read_to_string(data_dir.join("library.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<FabLibrary>(&t).ok())
+        .map(|lib| fab_docs(&lib))
+        .unwrap_or_default();
+    for lib in LIBS {
+        if let Some(c) = crate::sources::catalog::load(data_dir, lib) {
+            docs.extend(free_docs(lib, &c.items));
+        }
+    }
+    docs
+}
+
+/// The memoized corpus, rebuilt when any cache file changed.
+fn corpus(state: &AppState) -> Arc<Vec<Doc>> {
+    let key = corpus_key(&state.data_dir);
+    let mut memo = state.search_corpus.lock().unwrap();
+    if let Some((k, docs)) = memo.as_ref()
+        && *k == key
+    {
+        return docs.clone();
+    }
+    let docs = Arc::new(build_corpus(&state.data_dir));
+    *memo = Some((key, docs.clone()));
+    docs
+}
+
+#[tauri::command(async)]
+pub fn search_all(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    sources: Vec<String>,
+) -> Result<Vec<Hit>, String> {
+    Ok(rank(&query, &corpus(&state), &sources))
 }
 
 #[cfg(test)]
@@ -216,18 +282,19 @@ mod tests {
     }
 
     fn fab_asset(id: &str, title: &str, cats: &[&str], desc: &str) -> FabAsset {
-        let mut a = FabAsset::default();
-        a.asset_id = id.into();
-        a.title = title.into();
-        a.description = desc.into();
-        a.categories = cats
-            .iter()
-            .map(|c| Category {
-                id: c.to_string(),
-                name: Some(c.to_string()),
-            })
-            .collect();
-        a
+        FabAsset {
+            asset_id: id.into(),
+            title: title.into(),
+            description: desc.into(),
+            categories: cats
+                .iter()
+                .map(|c| Category {
+                    id: c.to_string(),
+                    name: Some(c.to_string()),
+                })
+                .collect(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -258,19 +325,11 @@ mod tests {
 
     #[test]
     fn free_docs_put_tags_and_id_in_strong() {
-        let item = CatalogItem {
-            source: LibraryId::AmbientCg,
-            id: "Bricks076".into(),
-            title: "Bricks 076".into(),
-            kind: Kind::Material,
-            categories: vec!["Bricks".into()],
-            tags: vec!["old".into()],
-            thumbnail: None,
-            page_url: String::new(),
-            author: None,
-            license: license_from_slug("cc0"),
-            sizes: vec![],
-        };
+        let mut item = cat_item("Bricks076");
+        item.source = LibraryId::AmbientCg;
+        item.title = "Bricks 076".into();
+        item.categories = vec!["Bricks".into()];
+        item.tags = vec!["old".into()];
         let d = free_docs(LibraryId::AmbientCg, &[item]);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].source, "ambientcg");
@@ -278,5 +337,69 @@ mod tests {
             assert!(d[0].strong.contains(w), "{w}");
         }
         assert!(d[0].weak.is_empty());
+    }
+
+    fn cat_item(id: &str) -> CatalogItem {
+        CatalogItem {
+            source: LibraryId::PolyHaven,
+            id: id.into(),
+            title: id.into(),
+            kind: Kind::Material,
+            categories: vec![],
+            tags: vec![],
+            thumbnail: None,
+            page_url: String::new(),
+            author: None,
+            license: license_from_slug("cc0"),
+            sizes: vec![],
+        }
+    }
+
+    fn write_caches(dir: &Path, wall_title: &str) {
+        let lib = FabLibrary {
+            results: vec![fab_asset("c", "Castle Kit", &["Medieval"], "")],
+            ..Default::default()
+        };
+        crate::config::write_json(dir, "library.json", &lib).unwrap();
+        let mut item = cat_item("wall");
+        item.title = wall_title.into();
+        crate::sources::catalog::save(
+            dir,
+            LibraryId::PolyHaven,
+            &crate::sources::catalog::CachedCatalog {
+                fetched_at: 1,
+                items: vec![item],
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn build_corpus_reads_both_caches() {
+        let d = tempfile::tempdir().unwrap();
+        write_caches(d.path(), "Medieval Wall");
+        let mut c = build_corpus(d.path());
+        c.sort_by(|a, b| a.source.cmp(&b.source));
+        let got: Vec<_> = c
+            .iter()
+            .map(|d| (d.source.as_str(), d.title.as_str()))
+            .collect();
+        assert_eq!(got, [("fab", "Castle Kit"), ("polyhaven", "Medieval Wall")]);
+    }
+
+    #[test]
+    fn corpus_rebuilds_when_a_cache_changes() {
+        let d = tempfile::tempdir().unwrap();
+        write_caches(d.path(), "Medieval Wall");
+        let before = corpus_key(d.path());
+        assert_eq!(before.len(), 3);
+        write_caches(d.path(), "Stone Wall");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(d.path().join("catalogs").join("polyhaven.json"))
+            .unwrap();
+        f.set_modified(SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert_ne!(before, corpus_key(d.path()));
     }
 }
