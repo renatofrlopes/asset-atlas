@@ -1,5 +1,15 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, events, type DownloadJob, type LibraryItem, type Progress, type SizeInfo, type VerifyReport } from "./api";
+import {
+  api,
+  events,
+  type ConflictPolicy,
+  type DownloadJob,
+  type LibraryItem,
+  type Progress,
+  type SizeInfo,
+  type UeProject,
+  type VerifyReport,
+} from "./api";
 
 type Filter = "all" | "downloaded" | "incomplete" | "missing";
 const PAGE = 200;
@@ -161,7 +171,8 @@ function visibleItems(): LibraryItem[] {
 }
 
 const isActive = (p?: Progress) =>
-  !!p && (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading");
+  !!p &&
+  (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading" || p.state === "copying");
 
 // ───────────── actions ─────────────
 
@@ -233,6 +244,155 @@ function toast(msg: string) {
   setTimeout(() => t.remove(), 5000);
 }
 
+// ───────────── dialogs ─────────────
+
+/** Modal dialog; resolves with the clicked button's value, or null when dismissed. */
+function ask(title: string, body: (Node | string)[], buttons: { label: string; value: string; primary?: boolean }[]) {
+  return new Promise<string | null>((resolve) => {
+    const dlg = el("dialog", { className: "report" });
+    let result: string | null = null;
+    dlg.append(
+      el("h2", { textContent: title }),
+      ...body,
+      el(
+        "div",
+        { className: "row end" },
+        ...buttons.map((b) =>
+          el("button", {
+            className: b.primary ? "primary" : "",
+            textContent: b.label,
+            onclick: () => {
+              result = b.value;
+              dlg.close();
+            },
+          }),
+        ),
+      ),
+    );
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      resolve(result);
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+async function pickProject(): Promise<UeProject | null> {
+  const projects = await api.listProjects();
+  return new Promise((resolve) => {
+    const dlg = el("dialog", { className: "report picker" });
+    let chosen: UeProject | null = null;
+    const pick = (p: UeProject) => {
+      chosen = p;
+      dlg.close();
+    };
+    const list = el(
+      "div",
+      { className: "project-list" },
+      ...(projects.length
+        ? projects.map((p) =>
+            el(
+              "button",
+              { className: "project", onclick: () => pick(p) },
+              el("strong", { textContent: p.name }),
+              el("span", { className: "ver-badge", textContent: p.engineVersion ? `UE ${p.engineVersion}` : "UE ?" }),
+              el("span", { className: "muted path", textContent: p.dir }),
+            ),
+          )
+        : [el("p", { className: "muted", textContent: "No Unreal projects found. Browse for one below." })]),
+    );
+    dlg.append(
+      el("h2", { textContent: "Add to which project?" }),
+      list,
+      el(
+        "div",
+        { className: "row end" },
+        el("button", {
+          textContent: "Browse for .uproject…",
+          onclick: async () => {
+            const file = await open({ title: "Choose an Unreal project", filters: [{ name: "Unreal project", extensions: ["uproject"] }] });
+            if (typeof file !== "string") return;
+            try {
+              pick(await api.addProject(file));
+            } catch (e) {
+              toast(String(e));
+            }
+          },
+        }),
+        el("button", { textContent: "Cancel", onclick: () => dlg.close() }),
+      ),
+    );
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      resolve(chosen);
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+async function addToProject(items: LibraryItem[]) {
+  items = items.filter((i) => chosenVersion(i) !== null);
+  if (!items.length) return;
+  const project = await pickProject();
+  if (!project) return;
+  const preferred: Record<string, string> = {};
+  for (const i of items) preferred[i.assetId] = chosenVersion(i)!;
+  const ids = items.map((i) => i.assetId);
+  let checks;
+  try {
+    checks = await api.checkAddToProject(ids, project.path, preferred);
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  const warned = checks.filter((c) => c.message);
+  if (warned.length) {
+    const ok = await ask(
+      "Engine version mismatch",
+      [
+        el("p", { textContent: `Project ${project.name} is UE ${project.engineVersion ?? "?"}.` }),
+        el(
+          "ul",
+          { className: "bad-list" },
+          ...warned.map((c) => el("li", { textContent: `${c.title} (UE ${c.useVersion}): ${c.message}` })),
+        ),
+      ],
+      [
+        { label: "Copy anyway", value: "go", primary: true },
+        { label: "Cancel", value: "cancel" },
+      ],
+    );
+    if (ok !== "go") return;
+  }
+  let policy: ConflictPolicy = "skip";
+  const conflicts = checks.reduce((n, c) => n + c.conflicts, 0);
+  if (conflicts > 0) {
+    const choice = await ask(
+      "Files already in the project",
+      [
+        el("p", {
+          textContent: `${conflicts} file(s) in ${project.name} differ from the cached copy. Identical files are always skipped.`,
+        }),
+      ],
+      [
+        { label: "Overwrite all", value: "overwrite" },
+        { label: "Skip existing", value: "skip", primary: true },
+        { label: "Cancel", value: "cancel" },
+      ],
+    );
+    if (choice === null || choice === "cancel") return;
+    policy = choice as ConflictPolicy;
+  }
+  try {
+    const rejected = await api.startAddToProject(ids, project.path, preferred, policy);
+    if (rejected.length) toast(`${rejected.length} already being added to ${project.name}.`);
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
 // ───────────── views ─────────────
 
 function renderLogin() {
@@ -279,6 +439,7 @@ let tableHost: HTMLElement;
 let queueHost: HTMLElement;
 let countLabel: HTMLElement;
 let selButton: HTMLButtonElement;
+let addSelButton: HTMLButtonElement;
 
 function render() {
   if (!state.user) return renderLogin();
@@ -317,6 +478,9 @@ function render() {
     className: "primary",
     onclick: () => download(state.items.filter((i) => state.selected.has(i.assetId))),
   });
+  addSelButton = el("button", {
+    onclick: () => addToProject(state.items.filter((i) => state.selected.has(i.assetId))),
+  });
 
   tableHost = el("div", { className: "table-host" });
   queueHost = el("div", { className: "queue" });
@@ -354,7 +518,8 @@ function render() {
       "footer",
       {},
       selButton,
-      el("label", { className: "parallel-label" }, "Parallel downloads ", parallel),
+      addSelButton,
+      el("label", { className: "parallel-label" }, "Parallel jobs ", parallel),
     ),
     queueHost,
   );
@@ -370,6 +535,8 @@ function renderTable() {
   countLabel.textContent = `${items.length} of ${state.items.length} titles`;
   selButton.textContent = `Download selected (${state.selected.size})`;
   selButton.disabled = state.selected.size === 0;
+  addSelButton.textContent = `Add selected to project (${state.selected.size})`;
+  addSelButton.disabled = state.selected.size === 0;
 
   if (state.loading && !state.items.length) {
     tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab library…" }));
@@ -460,6 +627,11 @@ function row(item: LibraryItem): HTMLTableRowElement {
         disabled: ver === null,
         onclick: () => download([item]),
       }),
+      el("button", {
+        textContent: "Add to project",
+        disabled: ver === null,
+        onclick: () => addToProject([item]),
+      }),
     );
   }
   const thumb = item.thumbnail
@@ -490,6 +662,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
 const STATE_TEXT: Record<string, string> = {
   queued: "Queued",
   fetchingManifest: "Fetching manifest…",
+  copying: "Copying",
   downloading: "Downloading",
   done: "Done",
   failed: "Failed",
@@ -527,13 +700,13 @@ function renderQueue() {
       const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
       const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
       const info =
-        p.state === "downloading"
-          ? `${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
+        (p.state === "downloading" || p.state === "copying") && p.totalBytes
+          ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
           : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
       const item = state.items.find((i) => i.assetId === p.assetId);
       const btn = isActive(p)
-        ? el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.assetId) })
-        : p.state === "failed" || p.state === "cancelled"
+        ? el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.key) })
+        : p.kind === "download" && (p.state === "failed" || p.state === "cancelled")
           ? el("button", {
               textContent: "Retry",
               onclick: () => item && download([item]),
@@ -542,7 +715,10 @@ function renderQueue() {
       return el(
         "div",
         { className: `job ${p.state}` },
-        el("span", { className: "job-title", textContent: `${p.title} (UE ${p.engineVersion})` }),
+        el("span", {
+          className: "job-title",
+          textContent: `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`,
+        }),
         bar,
         el("span", { className: "job-info", textContent: info }),
         btn,
@@ -622,7 +798,7 @@ async function boot() {
     render();
   });
   await events.onProgress((p) => {
-    state.jobs.set(p.assetId, p);
+    state.jobs.set(p.key, p);
     renderQueue();
     if (p.state === "queued") renderTable();
     // Any end state changes what's on disk (✔, ◐ or nothing), so re-read local state.

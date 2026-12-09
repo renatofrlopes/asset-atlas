@@ -108,3 +108,11 @@ select.ver { width: 72px; }
 .num { text-align: right; white-space: nowrap; }
 td.size { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 72px; }
 td.check.partial { color: #f59e0b; }
+
+.picker .project-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.picker .project {
+  display: grid; grid-template-columns: auto auto 1fr; gap: 10px; align-items: baseline;
+  text-align: left; padding: 8px 12px;
+}
+.picker .path { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver-badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #24324a; color: #9cc0ff; }

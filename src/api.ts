@@ -29,11 +29,17 @@ export type JobState =
   | "queued"
   | "fetchingManifest"
   | "downloading"
+  | "copying"
   | "done"
   | "failed"
   | "cancelled";
 
 export interface Progress {
+  /** Queue row id: asset id for downloads, `copy:{assetId}:{project}` for copies. */
+  key: string;
+  kind: "download" | "copy";
+  /** Project name for copies. */
+  target: string | null;
   assetId: string;
   title: string;
   engineVersion: string;
@@ -62,6 +68,27 @@ export interface SizeInfo {
   download: number;
 }
 
+export interface UeProject {
+  name: string;
+  path: string;
+  dir: string;
+  engineVersion: string | null;
+  lastOpened: string | null;
+}
+
+export type VersionCheck = "same" | "assetOlder" | "assetNewer" | "unknown";
+export type ConflictPolicy = "overwrite" | "skip";
+
+export interface AddCheck {
+  assetId: string;
+  title: string;
+  useVersion: string;
+  needsDownload: boolean;
+  versionCheck: VersionCheck;
+  message: string | null;
+  conflicts: number;
+}
+
 export const api = {
   authStatus: () => invoke<string | null>("auth_status"),
   openLoginWindow: () => invoke<void>("open_login_window"),
@@ -79,6 +106,16 @@ export const api = {
   getCachedSizes: () => invoke<Record<string, SizeInfo>>("get_cached_sizes"),
   getAssetSize: (assetId: string, namespace: string, artifactId: string) =>
     invoke<SizeInfo>("get_asset_size", { assetId, namespace, artifactId }),
+  listProjects: () => invoke<UeProject[]>("list_projects"),
+  addProject: (path: string) => invoke<UeProject>("add_project", { path }),
+  checkAddToProject: (assetIds: string[], projectPath: string, preferred: Record<string, string>) =>
+    invoke<AddCheck[]>("check_add_to_project", { assetIds, projectPath, preferred }),
+  startAddToProject: (
+    assetIds: string[],
+    projectPath: string,
+    preferred: Record<string, string>,
+    policy: ConflictPolicy,
+  ) => invoke<string[]>("start_add_to_project", { assetIds, projectPath, preferred, policy }),
   repairAsset: (assetId: string, engineVersion: string, files: string[]) =>
     invoke<void>("repair_asset", { assetId, engineVersion, files }),
 };
