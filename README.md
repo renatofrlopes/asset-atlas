@@ -4,7 +4,9 @@
 
 **A Fab downloader for Unreal Engine.** Search your whole [Fab](https://www.fab.com) library, bulk-download
 assets into the Epic Games Launcher's VaultCache, verify them, and add them to your Unreal Engine 5
-projects, on Windows, macOS and Linux. It works like the launcher's Fab tab, with some additions:
+projects, on Windows, macOS and Linux. It also browses and downloads free CC0 textures, HDRIs and models
+from [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com). It works like the launcher's
+Fab tab, with some additions:
 
 ![Asset Atlas showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
 
@@ -28,6 +30,11 @@ projects, on Windows, macOS and Linux. It works like the launcher's Fab tab, wit
   match and never overwrites differing files without asking.
 - **Size** of each title, fetched lazily from its manifest and cached.
 - **Light and dark themes**, following your system's light/dark setting.
+- **Free libraries: Poly Haven and ambientCG tabs.** Browse each library's whole catalog without an Epic
+  sign-in, search it, and filter by type and license (commercial-use licenses by default). Downloads go
+  to a library folder you pick, at the size you choose (1K–8K; the largest available size below it if
+  needed), as PNG maps with DirectX normals, FBX models or `.hdr` HDRIs. Each download gets a
+  `LICENSE.txt` with a ready-to-paste credit line, and resumes if interrupted.
 - **Automatic updates.** At startup the app checks GitHub for a newer version and offers to install it
   (from v0.2.1 on; the Linux `.deb` updates through your package manager instead).
 
@@ -68,6 +75,8 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
    in your browser while signed in and paste the `authorizationCode` value into the app.
 2. Check the **VaultCache** path at the top, and use **Change** if it's wrong.
 3. Search, tick titles, then click **Download selected** or **Add selected to project**.
+4. For free assets, open the **Poly Haven** or **ambientCG** tab and click **Download** on a row. The first
+   download asks for a library folder.
 
 ## Where things are stored
 
@@ -77,6 +86,8 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 | Settings (`config.json`), library cache, download index, size cache | Windows `%APPDATA%\fab-multi-downloader\`, macOS `~/Library/Application Support/fab-multi-downloader/`, Linux `~/.local/share/fab-multi-downloader/` |
 | Downloads | your VaultCache folder |
 | Interrupted download marker | `.fabmd-incomplete` inside the asset folder, plus `*.part` files |
+| Free-library downloads | your library folder, as `<Library>/<asset id>/<size>/` with `LICENSE.txt`; `.assetatlas.json` marks a finished size, `.assetatlas-incomplete` an unfinished one |
+| Free-library catalogs (refreshed daily) | `catalogs/` in the settings folder above |
 
 ## Building
 
@@ -122,8 +133,14 @@ src-tauri/src/
   platform.rs        where Epic/Unreal keep their files on each OS
   projects.rs        Unreal project discovery
   copy.rs, add.rs    "Add to project"
+  sources/           free libraries: Poly Haven and ambientCG catalogs, downloads, library folder
 docs/superpowers/    design specs and implementation plans
 ```
+
+## Credits
+
+Free assets are [Powered by Poly Haven](https://polyhaven.com) and come from
+[ambientCG.com](https://ambientcg.com), both CC0. Please consider supporting them.
 
 ## License
 
