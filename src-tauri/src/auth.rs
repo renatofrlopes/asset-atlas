@@ -91,7 +91,11 @@ mod persist_tests {
             None
         }
         fn save(&self, _json: &str) -> Result<(), String> {
-            if self.0 { Ok(()) } else { Err("no secret service".into()) }
+            if self.0 {
+                Ok(())
+            } else {
+                Err("no secret service".into())
+            }
         }
         fn clear(&self) {}
     }
@@ -100,7 +104,9 @@ mod persist_tests {
     fn persist_session_reports_failure() {
         assert_eq!(
             persist_session(&Store(false), "{}"),
-            Some("Couldn't save your sign-in to the system keychain, so you'll need to sign in again next time.")
+            Some(
+                "Couldn't save your sign-in to the system keychain, so you'll need to sign in again next time."
+            )
         );
     }
 

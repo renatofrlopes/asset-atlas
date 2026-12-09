@@ -109,10 +109,12 @@ pub fn discover(roots: &EpicRoots, extra: &[PathBuf]) -> Vec<UeProject> {
         .iter()
         .map(|p| key(Path::new(&p.path), roots.os))
         .collect();
+    // Compare by the resolved on-disk path: the same project can be spelled differently
+    // (short names, `..`, symlinked folders).
     let mut extras: Vec<UeProject> = extra
         .iter()
-        .filter(|p| !seen.contains(&key(p, roots.os)))
         .filter_map(|p| project_at(p, None))
+        .filter(|p| !seen.contains(&key(Path::new(&p.path), roots.os)))
         .collect();
     extras.sort_by_key(|p| p.name.to_lowercase());
     extras.dedup_by_key(|p| key(Path::new(&p.path), roots.os));
@@ -227,11 +229,14 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
                 (&missing, "2026.12.01-10.00.00"),
             ],
         );
+        // Windows/macOS file systems ignore case, so both spellings are the same project
+        // (on Linux the upper-case one would be a different, missing file).
+        let new_newest = if new_alt.exists() { &new_alt } else { &new };
         write_ini(
             &appdata,
             "5.8",
             &[
-                (&new_alt, "2026.12.09-00.41.53"),
+                (new_newest, "2026.12.09-00.41.53"),
                 (&new, "2026.11.01-00.00.00"),
             ],
         );
@@ -296,5 +301,31 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
             &[(&a, "2026.12.01-10.00.00"), (&b, "2026.12.02-10.00.00")],
         );
         assert_eq!(discover(&roots, &[]).len(), 2);
+    }
+
+    #[test]
+    fn added_project_spelled_differently_is_not_duplicated() {
+        let d = tempfile::tempdir().unwrap();
+        let proj = make_project(d.path(), "Alpha/Alpha.uproject", "5.8");
+        let roots = EpicRoots::for_os(
+            Os::current(),
+            &d.path().join("home"),
+            Some(&d.path().join("la")),
+        )
+        .unwrap();
+        write_editor_ini(
+            &roots.settings,
+            roots.editor_cfg,
+            "5.8",
+            &[(&proj, "2026.12.01-10.00.00")],
+        );
+        // same file, other spelling (as with short names or symlinked folders)
+        let other = d
+            .path()
+            .join("Alpha")
+            .join("..")
+            .join("Alpha")
+            .join("Alpha.uproject");
+        assert_eq!(discover(&roots, &[other]).len(), 1);
     }
 }
