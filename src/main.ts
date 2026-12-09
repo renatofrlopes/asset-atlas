@@ -158,6 +158,8 @@ const allCtx: AllCtx = {
     if (!state.items.length) state.items = items;
   },
   fabRow: (item) => row(item, { inAll: true }),
+  // Rows from the last draw are gone: stop watching their size cells.
+  clearFabRows: () => sizeObserver.disconnect(),
   signedIn: () => state.user !== null,
   toast: (m) => toast(m),
 };

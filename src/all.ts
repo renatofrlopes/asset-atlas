@@ -16,6 +16,8 @@ export interface AllCtx {
   fabItems(): LibraryItem[] | null;
   setFabItems(items: LibraryItem[]): void;
   fabRow(item: LibraryItem): HTMLTableRowElement;
+  /** Called before the Fab rows are drawn again, so the old rows can be let go. */
+  clearFabRows(): void;
   signedIn(): boolean;
   toast(m: string): void;
 }
@@ -34,6 +36,8 @@ const st = {
   fabLimit: PAGE,
   freeLimit: PAGE,
   hits: [] as Hit[],
+  /** The last search failed: shown in place of "Nothing matches." */
+  error: null as string | null,
   /** No cached Fab library on disk (never signed in on this computer, or the cache was removed). */
   noFabCache: false,
 };
@@ -87,15 +91,17 @@ export function redrawAllTab(): void {
 async function runSearch() {
   const seq = ++searchSeq;
   let hits: Hit[] = [];
+  let error: string | null = null;
   if (st.query.trim()) {
     try {
       hits = await api.searchAll(st.query, [...st.sources]);
     } catch (e) {
-      ctx?.toast(`Search failed: ${e}`);
+      error = String(e);
     }
   }
   if (seq !== searchSeq) return; // a newer search is on its way
   st.hits = hits;
+  st.error = error;
   drawResults();
 }
 
@@ -158,11 +164,14 @@ function keep(done: boolean): boolean {
 
 function drawResults() {
   if (!ctx || !tableHost || !countLabel) return;
+  ctx.clearFabRows();
   const fabItems = ctx.fabItems() ?? [];
   const byId = new Map(fabItems.map((i) => [i.assetId, i]));
   const fab: LibraryItem[] = [];
   const free: { lib: LibraryKey; id: string }[] = [];
   for (const h of st.hits) {
+    // A source just turned off disappears at once, before the new search comes back.
+    if (!st.sources.has(h.source)) continue;
     if (h.source === "fab") {
       const item = byId.get(h.id);
       // A hit the view has no item for yet (its list is still loading) is left out, not drawn broken.
@@ -249,6 +258,7 @@ function drawResults() {
         }),
       );
   }
-  if (!total) parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
+  if (st.error) parts.push(el("p", { className: "empty", textContent: `Search failed: ${st.error}` }));
+  else if (!total) parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
   tableHost.replaceChildren(...parts);
 }
