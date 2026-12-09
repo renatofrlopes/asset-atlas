@@ -1,10 +1,12 @@
-# Fab Multi-Downloader
+# Asset Atlas
+
+*Formerly Fab Multi-Downloader.*
 
 **A Fab downloader for Unreal Engine.** Search your whole [Fab](https://www.fab.com) library, bulk-download
 assets into the Epic Games Launcher's VaultCache, verify them, and add them to your Unreal Engine 5
 projects, on Windows, macOS and Linux. It works like the launcher's Fab tab, with some additions:
 
-![Fab Multi-Downloader showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
+![Asset Atlas showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
 
 <details>
 <summary>Light theme (follows the system setting)</summary>
@@ -51,7 +53,7 @@ Download the installer for your system from [Releases](../../releases). The `.ap
 | System | File | Notes |
 | --- | --- | --- |
 | Windows 10/11 (x64) | `…_x64-setup.exe` | Not code-signed: SmartScreen warns, choose **More info → Run anyway**. |
-| macOS 11+ (Intel and Apple Silicon) | `…_universal.dmg` | Not notarized by Apple. Drag the app to Applications, then right-click it → **Open** the first time. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Fab Multi-Downloader.app"`. |
+| macOS 11+ (Intel and Apple Silicon) | `…_universal.dmg` | Not notarized by Apple. Drag the app to Applications, then right-click it → **Open** the first time. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Asset Atlas.app"`. |
 | Linux x86_64 | `….AppImage` or `….deb` | AppImage: `chmod +x` it and run. Needs WebKitGTK 4.1 (present on current GNOME/KDE desktops). To stay signed in between launches you need a Secret Service keyring such as GNOME Keyring or KWallet; without one the app works but asks you to sign in each time. |
 
 Unreal projects are found automatically from the Unreal Editor's recent-projects list on every system.

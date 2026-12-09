@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Fab Multi-Downloader",
+  "productName": "Asset Atlas",
   "version": "0.2.1",
   "identifier": "com.renatofrlopes.fabmultidownloader",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Fab Multi-Downloader",
+        "title": "Asset Atlas",
         "width": 1200,
         "height": 800
       }
@@ -43,7 +43,12 @@
     },
     "category": "Utility",
     "shortDescription": "Search, download and verify your Fab library",
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   },
   "plugins": {
     "updater": {

@@ -216,7 +216,7 @@ pub async fn download_asset(
     tokio::fs::create_dir_all(folder).await?;
     tokio::fs::write(
         &marker,
-        b"Download in progress or interrupted (Fab Multi-Downloader).\n",
+        b"Download in progress or interrupted (Asset Atlas).\n",
     )
     .await?;
 

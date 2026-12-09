@@ -433,7 +433,7 @@ function renderLogin() {
     el(
       "div",
       { className: "login" },
-      el("h1", { textContent: "Fab Multi-Downloader" }),
+      el("h1", { textContent: "Asset Atlas" }),
       el("p", { textContent: "Sign in with your Epic Games account to see your Fab library." }),
       el("button", { className: "primary big", textContent: "Sign in with Epic", onclick: () => api.openLoginWindow() }),
       el(
