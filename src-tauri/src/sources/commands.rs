@@ -31,7 +31,7 @@ fn file_http() -> &'static reqwest::Client {
     })
 }
 
-fn parse_lib(lib: &str) -> Result<LibraryId, String> {
+pub(crate) fn parse_lib(lib: &str) -> Result<LibraryId, String> {
     LibraryId::parse(lib).ok_or_else(|| format!("Unknown library: {lib}"))
 }
 
@@ -119,7 +119,7 @@ pub async fn get_catalog(
     }
 }
 
-fn free_root(state: &AppState) -> Option<PathBuf> {
+pub(crate) fn free_root(state: &AppState) -> Option<PathBuf> {
     state.config.lock().unwrap().free_library.clone()
 }
 
@@ -183,7 +183,7 @@ pub enum FreeStart {
 }
 
 /// What to download for `item` at the picked size, asked from the library's API.
-async fn plan_for(
+pub(crate) async fn plan_for(
     lib: LibraryId,
     item: &CatalogItem,
     size: &str,
@@ -262,20 +262,24 @@ async fn run_free(
     info: JobInfo,
     tok: CancellationToken,
 ) {
-    match download_free(&app, lib, &item, &plan, &root, &info, &tok).await {
+    match download_free(&app, lib, &item, &plan, &root, &info, &info.key, &tok).await {
         Ok(()) => emit(&app, &info, "done", 0, 0, 0, None),
         Err(AppError::Cancelled) => emit(&app, &info, "cancelled", 0, 0, 0, None),
         Err(e) => emit(&app, &info, "failed", 0, 0, 0, Some(e.to_string())),
     }
 }
 
-async fn download_free(
+/// Downloads `plan` into the library. `lock` names the asset-size lock (the plain download's
+/// queue key), so this and a plain download of the same size never write at once.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn download_free(
     app: &AppHandle,
     lib: LibraryId,
     item: &CatalogItem,
     plan: &DownloadPlan,
     root: &Path,
     info: &JobInfo,
+    lock: &str,
     tok: &CancellationToken,
 ) -> Result<(), AppError> {
     if tok.is_cancelled() {
@@ -284,7 +288,7 @@ async fn download_free(
     let state = app.state::<AppState>();
     let _guard = tokio::select! {
         _ = tok.cancelled() => return Err(AppError::Cancelled),
-        g = state.asset_locks.lock(&info.key) => g,
+        g = state.asset_locks.lock(lock) => g,
     };
     let dir = folder::size_dir(root, lib, &item.id, &plan.resolved_size)?;
     tokio::fs::create_dir_all(&dir).await?;
