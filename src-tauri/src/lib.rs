@@ -1,3 +1,4 @@
+pub mod add;
 pub mod auth;
 pub mod config;
 pub mod copy;
@@ -34,6 +35,8 @@ pub fn run() {
             sizes::get_cached_sizes,
             projects::list_projects,
             projects::add_project,
+            add::check_add_to_project,
+            add::start_add_to_project,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

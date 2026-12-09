@@ -668,6 +668,9 @@ pub struct DownloadJob {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Progress<'a> {
+    key: &'a str,
+    kind: &'a str,
+    target: Option<&'a str>,
     asset_id: &'a str,
     title: &'a str,
     engine_version: &'a str,
@@ -678,15 +681,60 @@ struct Progress<'a> {
     message: Option<String>,
 }
 
-struct Tracker {
+/// Throttled byte-progress reporter (one event per 250 ms).
+pub struct Tracker {
     done: AtomicU64,
     last: Mutex<(Instant, u64)>,
     total: u64,
 }
 
-fn emit(
+impl Tracker {
+    pub fn new(total: u64) -> Self {
+        Tracker {
+            done: AtomicU64::new(0),
+            last: Mutex::new((Instant::now(), 0)),
+            total,
+        }
+    }
+    pub fn add(&self, app: &AppHandle, job: &JobInfo, state: &str, n: u64) {
+        let done = self.done.fetch_add(n, Ordering::Relaxed) + n;
+        let mut last = self.last.lock().unwrap();
+        let elapsed = last.0.elapsed();
+        if elapsed >= Duration::from_millis(250) {
+            let speed = ((done - last.1) as f64 / elapsed.as_secs_f64()) as u64;
+            *last = (Instant::now(), done);
+            emit(app, job, state, done, self.total, speed, None);
+        }
+    }
+}
+
+/// Identifies a queue row: a plain download, or a copy into a project.
+#[derive(Debug, Clone)]
+pub struct JobInfo {
+    pub key: String,
+    pub kind: &'static str,
+    pub target: Option<String>,
+    pub asset_id: String,
+    pub title: String,
+    pub engine_version: String,
+}
+
+impl JobInfo {
+    pub fn download(job: &DownloadJob) -> Self {
+        JobInfo {
+            key: job.asset_id.clone(),
+            kind: "download",
+            target: None,
+            asset_id: job.asset_id.clone(),
+            title: job.title.clone(),
+            engine_version: job.engine_version.clone(),
+        }
+    }
+}
+
+pub fn emit(
     app: &AppHandle,
-    job: &DownloadJob,
+    job: &JobInfo,
     state: &str,
     done: u64,
     total: u64,
@@ -696,6 +744,9 @@ fn emit(
     let _ = app.emit(
         "download-progress",
         Progress {
+            key: &job.key,
+            kind: job.kind,
+            target: job.target.as_deref(),
             asset_id: &job.asset_id,
             title: &job.title,
             engine_version: &job.engine_version,
@@ -709,23 +760,40 @@ fn emit(
 }
 
 async fn run_download(app: AppHandle, job: DownloadJob, tok: CancellationToken) {
-    match run_download_inner(&app, &job, &tok).await {
-        Ok(()) => {}
-        Err(AppError::Cancelled) => emit(&app, &job, "cancelled", 0, 0, 0, None),
-        Err(e) => emit(&app, &job, "failed", 0, 0, 0, Some(e.to_string())),
+    let info = JobInfo::download(&job);
+    match ensure_downloaded(&app, &job, &info, &tok).await {
+        Ok(_) => emit(&app, &info, "done", 0, 0, 0, None),
+        Err(AppError::Cancelled) => emit(&app, &info, "cancelled", 0, 0, 0, None),
+        Err(e) => emit(&app, &info, "failed", 0, 0, 0, Some(e.to_string())),
     }
 }
 
-async fn run_download_inner(
+/// Downloads (or resumes/repairs) `job` into the VaultCache and returns the asset folder.
+/// Progress is reported on `info`'s queue row. Serialized per asset so two jobs never write
+/// the same folder at once.
+pub async fn ensure_downloaded(
     app: &AppHandle,
     job: &DownloadJob,
+    info: &JobInfo,
     tok: &CancellationToken,
-) -> Result<(), AppError> {
+) -> Result<std::path::PathBuf, AppError> {
     if tok.is_cancelled() {
         return Err(AppError::Cancelled);
     }
     let state = app.state::<AppState>();
-    emit(app, job, "fetchingManifest", 0, 0, 0, None);
+    let lock = state
+        .asset_locks
+        .lock()
+        .unwrap()
+        .entry(job.asset_id.clone())
+        .or_default()
+        .clone();
+    let _asset_guard = tokio::select! {
+        _ = tok.cancelled() => return Err(AppError::Cancelled),
+        g = lock.lock() => g,
+    };
+    let job_ref = info;
+    emit(app, job_ref, "fetchingManifest", 0, 0, 0, None);
     let manifest = tokio::select! {
         _ = tok.cancelled() => return Err(AppError::Cancelled),
         m = async {
@@ -752,22 +820,9 @@ async fn run_download_inner(
         manifest.chunk_sha.clone(),
         &files,
     );
-    let tracker = Tracker {
-        done: AtomicU64::new(0),
-        last: Mutex::new((Instant::now(), 0)),
-        total,
-    };
-    let on_bytes = |n: u64| {
-        let done = tracker.done.fetch_add(n, Ordering::Relaxed) + n;
-        let mut last = tracker.last.lock().unwrap();
-        let elapsed = last.0.elapsed();
-        if elapsed >= Duration::from_millis(250) {
-            let speed = ((done - last.1) as f64 / elapsed.as_secs_f64()) as u64;
-            *last = (Instant::now(), done);
-            emit(app, job, "downloading", done, tracker.total, speed, None);
-        }
-    };
-    emit(app, job, "downloading", 0, total, 0, None);
+    let tracker = Tracker::new(total);
+    let on_bytes = |n: u64| tracker.add(app, job_ref, "downloading", n);
+    emit(app, job_ref, "downloading", 0, total, 0, None);
     download_asset(&cache, &folder, &files, tok, &on_bytes).await?;
     {
         let _g = state.index_lock.lock().unwrap();
@@ -786,8 +841,7 @@ async fn run_download_inner(
         );
         idx.save(&state.data_dir)?;
     }
-    emit(app, job, "done", total, total, 0, None);
-    Ok(())
+    Ok(folder)
 }
 
 fn enqueue(app: &AppHandle, job: DownloadJob) -> bool {
@@ -797,7 +851,7 @@ fn enqueue(app: &AppHandle, job: DownloadJob) -> bool {
         .downloads
         .spawn(&job.asset_id, move |tok| run_download(h, j, tok));
     if accepted {
-        emit(app, &job, "queued", 0, 0, 0, None);
+        emit(app, &JobInfo::download(&job), "queued", 0, 0, 0, None);
     }
     accepted
 }
@@ -811,6 +865,7 @@ pub fn start_downloads(app: AppHandle, jobs: Vec<DownloadJob>) -> Vec<String> {
 }
 
 #[tauri::command]
+/// Cancels a queue row by its key (asset id for downloads, `copy:…` for copies).
 pub fn cancel_download(app: AppHandle, asset_id: String) {
     app.state::<AppState>().downloads.cancel(&asset_id);
 }

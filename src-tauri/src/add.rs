@@ -1,0 +1,271 @@
+//! "Add to project": copy cached assets into an Unreal project, downloading first if needed.
+use crate::library::{LibraryItem, version_key};
+
+/// Picks the cached version to copy: (version, needs_download).
+/// Selected if downloaded; else the downloaded version closest to the project's (ties prefer the
+/// older one); else the selected version, which must be downloaded first.
+pub fn choose_version(item: &LibraryItem, selected: &str, project: Option<&str>) -> (String, bool) {
+    if item.downloaded.iter().any(|v| v == selected) {
+        return (selected.to_string(), false);
+    }
+    let num = |v: &str| {
+        let (a, b) = version_key(v);
+        a as i64 * 1000 + b as i64
+    };
+    let best = match project {
+        Some(p) => item
+            .downloaded
+            .iter()
+            .min_by_key(|v| ((num(v) - num(p)).abs(), num(v))),
+        None => item.downloaded.iter().max_by_key(|v| num(v)),
+    };
+    match best {
+        Some(v) => (v.clone(), false),
+        None => (selected.to_string(), true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::AssetVersion;
+
+    fn item(downloaded: &[&str], incomplete: &[&str]) -> LibraryItem {
+        LibraryItem {
+            asset_id: "a".into(),
+            namespace: "n".into(),
+            title: "t".into(),
+            thumbnail: None,
+            versions: vec![AssetVersion {
+                artifact_id: "A".into(),
+                engine_versions: vec!["5.6".into(), "5.7".into(), "5.8".into()],
+            }],
+            downloaded: downloaded.iter().map(|s| s.to_string()).collect(),
+            incomplete: incomplete.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn choose_version_rules() {
+        assert_eq!(
+            choose_version(&item(&["5.7"], &[]), "5.7", Some("5.8")),
+            ("5.7".into(), false)
+        );
+        assert_eq!(
+            choose_version(&item(&["5.6", "5.8"], &[]), "5.7", Some("5.7")),
+            ("5.6".into(), false)
+        );
+        assert_eq!(
+            choose_version(&item(&["5.6", "5.8"], &[]), "5.7", Some("5.8")),
+            ("5.8".into(), false)
+        );
+        assert_eq!(
+            choose_version(&item(&["5.6"], &[]), "5.8", None),
+            ("5.6".into(), false)
+        );
+        assert_eq!(
+            choose_version(&item(&[], &[]), "5.8", Some("5.8")),
+            ("5.8".into(), true)
+        );
+        assert_eq!(
+            choose_version(&item(&[], &["5.8"]), "5.8", Some("5.8")),
+            ("5.8".into(), true)
+        );
+    }
+}
+
+// ───────────────────────── Tauri commands ─────────────────────────
+
+use crate::copy::{
+    ConflictPolicy, VersionCheck, check_versions, copy_files, plan_copy, version_warning,
+};
+use crate::download::{DownloadJob, JobInfo, Tracker, emit, ensure_downloaded};
+use crate::error::AppError;
+use crate::projects::UeProject;
+use crate::state::AppState;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddCheck {
+    pub asset_id: String,
+    pub title: String,
+    pub use_version: String,
+    pub needs_download: bool,
+    pub version_check: VersionCheck,
+    pub message: Option<String>,
+    /// Differing files already in the project (0 when the asset must be downloaded first).
+    pub conflicts: usize,
+}
+
+fn project_for(path: &str) -> Result<UeProject, String> {
+    let appdata = dirs::data_local_dir().ok_or("No local app data folder.")?;
+    crate::projects::discover(&appdata, &[PathBuf::from(path)])
+        .into_iter()
+        .find(|p| p.path.eq_ignore_ascii_case(path) || Path::new(&p.path) == Path::new(path))
+        .ok_or_else(|| format!("Project not found: {path}"))
+}
+
+fn items_by_id(state: &AppState) -> Result<HashMap<String, LibraryItem>, String> {
+    let lib = crate::library::load_cached_library(state).ok_or("Library not loaded yet.")?;
+    Ok(crate::library::build_items(state, &lib)
+        .into_iter()
+        .map(|i| (i.asset_id.clone(), i))
+        .collect())
+}
+
+fn job_for(item: &LibraryItem, version: &str) -> Result<DownloadJob, String> {
+    let artifact = crate::verify::pick_version_for_folder(item, version)
+        .ok_or_else(|| format!("{} has no build for UE {version}.", item.title))?;
+    Ok(DownloadJob {
+        asset_id: item.asset_id.clone(),
+        namespace: item.namespace.clone(),
+        title: item.title.clone(),
+        artifact_id: artifact,
+        engine_version: version.to_string(),
+        only_files: None,
+    })
+}
+
+#[tauri::command]
+pub async fn check_add_to_project(
+    app: AppHandle,
+    asset_ids: Vec<String>,
+    project_path: String,
+    preferred: HashMap<String, String>,
+) -> Result<Vec<AddCheck>, String> {
+    let state = app.state::<AppState>();
+    let project = project_for(&project_path)?;
+    let items = items_by_id(&state)?;
+    let dst = PathBuf::from(&project.dir).join("Content");
+    let mut out = Vec::new();
+    for id in asset_ids {
+        let item = items
+            .get(&id)
+            .ok_or_else(|| format!("Unknown asset {id}"))?;
+        let selected = preferred.get(&id).cloned().unwrap_or_default();
+        let (ver, needs_download) =
+            choose_version(item, &selected, project.engine_version.as_deref());
+        let check = check_versions(&ver, project.engine_version.as_deref());
+        let conflicts = if needs_download {
+            0
+        } else {
+            let src = crate::library::target_folder(&state, &item.title, &ver)?.join("Content");
+            let (s, d) = (src.clone(), dst.clone());
+            tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("Couldn't read {}: {e}", src.display()))?
+                .conflicts
+                .len()
+        };
+        out.push(AddCheck {
+            asset_id: id.clone(),
+            title: item.title.clone(),
+            message: version_warning(check, &ver, project.engine_version.as_deref()),
+            use_version: ver,
+            needs_download,
+            version_check: check,
+            conflicts,
+        });
+    }
+    Ok(out)
+}
+
+async fn run_copy(
+    app: AppHandle,
+    job: DownloadJob,
+    info: JobInfo,
+    project: UeProject,
+    policy: ConflictPolicy,
+    tok: CancellationToken,
+) {
+    match run_copy_inner(&app, &job, &info, &project, policy, &tok).await {
+        Ok(msg) => emit(&app, &info, "done", 0, 0, 0, Some(msg)),
+        Err(AppError::Cancelled) => emit(&app, &info, "cancelled", 0, 0, 0, None),
+        Err(e) => emit(&app, &info, "failed", 0, 0, 0, Some(e.to_string())),
+    }
+}
+
+async fn run_copy_inner(
+    app: &AppHandle,
+    job: &DownloadJob,
+    info: &JobInfo,
+    project: &UeProject,
+    policy: ConflictPolicy,
+    tok: &CancellationToken,
+) -> Result<String, AppError> {
+    // Also resumes an incomplete folder; a no-op beyond hash checks when already complete.
+    let folder = ensure_downloaded(app, job, info, tok).await?;
+    let src = folder.join("Content");
+    let dst = PathBuf::from(&project.dir).join("Content");
+    emit(
+        app,
+        info,
+        "copying",
+        0,
+        0,
+        0,
+        Some("Comparing files…".into()),
+    );
+    let (s, d) = (src.clone(), dst.clone());
+    let plan = tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))??;
+    let tracker = Tracker::new(plan.total_bytes);
+    emit(app, info, "copying", 0, plan.total_bytes, 0, None);
+    let on_bytes = |n: u64| tracker.add(app, info, "copying", n);
+    let out = copy_files(&src, &dst, &plan, policy, tok, &on_bytes).await?;
+    let mut msg = format!("Copied {} file(s)", out.copied);
+    if plan.identical > 0 {
+        msg += &format!(", {} already up to date", plan.identical);
+    }
+    if out.skipped_conflicts > 0 {
+        msg += &format!(", kept {} differing file(s)", out.skipped_conflicts);
+    }
+    Ok(msg)
+}
+
+#[tauri::command]
+pub fn start_add_to_project(
+    app: AppHandle,
+    asset_ids: Vec<String>,
+    project_path: String,
+    preferred: HashMap<String, String>,
+    policy: ConflictPolicy,
+) -> Result<Vec<String>, String> {
+    let state = app.state::<AppState>();
+    let project = project_for(&project_path)?;
+    let items = items_by_id(&state)?;
+    let mut rejected = Vec::new();
+    for id in asset_ids {
+        let item = items
+            .get(&id)
+            .ok_or_else(|| format!("Unknown asset {id}"))?;
+        let selected = preferred.get(&id).cloned().unwrap_or_default();
+        let (ver, _) = choose_version(item, &selected, project.engine_version.as_deref());
+        let job = job_for(item, &ver)?;
+        let info = JobInfo {
+            key: format!("copy:{}:{}", id, project.path),
+            kind: "copy",
+            target: Some(project.name.clone()),
+            asset_id: id.clone(),
+            title: item.title.clone(),
+            engine_version: ver,
+        };
+        let (h, j, i, p) = (app.clone(), job, info.clone(), project.clone());
+        if state
+            .downloads
+            .spawn(&info.key, move |tok| run_copy(h, j, i, p, policy, tok))
+        {
+            emit(&app, &info, "queued", 0, 0, 0, None);
+        } else {
+            rejected.push(id);
+        }
+    }
+    Ok(rejected)
+}
