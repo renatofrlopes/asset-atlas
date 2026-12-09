@@ -125,6 +125,9 @@ export const events = {
     listen<string | null>("auth-changed", (e) => cb(e.payload)),
   onAuthError: (cb: (msg: string) => void): Promise<UnlistenFn> =>
     listen<string>("auth-error", (e) => cb(e.payload)),
+  /** Signed in, but the sign-in couldn't be stored in the system keychain. */
+  onAuthWarning: (cb: (msg: string) => void): Promise<UnlistenFn> =>
+    listen<string>("auth-warning", (e) => cb(e.payload)),
   onProgress: (cb: (p: Progress) => void): Promise<UnlistenFn> =>
     listen<Progress>("download-progress", (e) => cb(e.payload)),
   onVerifyProgress: (cb: (p: { assetId: string; done: number; total: number }) => void): Promise<UnlistenFn> =>

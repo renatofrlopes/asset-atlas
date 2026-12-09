@@ -824,6 +824,7 @@ async function boot() {
       render();
     }
   });
+  await events.onAuthWarning((msg) => toast(msg));
   await events.onAuthError((msg) => {
     state.error = msg;
     render();

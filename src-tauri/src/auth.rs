@@ -41,8 +41,23 @@ pub fn restore_session(json: &str) -> Option<UserData> {
 
 pub trait SessionStore: Send + Sync {
     fn load(&self) -> Option<String>;
-    fn save(&self, json: &str);
+    fn save(&self, json: &str) -> Result<(), String>;
     fn clear(&self);
+}
+
+pub const KEYCHAIN_WARNING: &str =
+    "Couldn't save your sign-in to the system keychain, so you'll need to sign in again next time.";
+
+/// Saves the session; returns the message to show the user when it couldn't be saved
+/// (the session still works until the app closes).
+pub fn persist_session(store: &dyn SessionStore, json: &str) -> Option<&'static str> {
+    match store.save(json) {
+        Ok(()) => None,
+        Err(e) => {
+            log::error!("failed to store session: {e}");
+            Some(KEYCHAIN_WARNING)
+        }
+    }
 }
 
 pub struct KeyringStore;
@@ -54,17 +69,44 @@ impl SessionStore for KeyringStore {
             .get_password()
             .ok()
     }
-    fn save(&self, json: &str) {
-        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-            && let Err(err) = e.set_password(json)
-        {
-            log::error!("failed to store session: {err}");
-        }
+    fn save(&self, json: &str) -> Result<(), String> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+            .and_then(|e| e.set_password(json))
+            .map_err(|e| e.to_string())
     }
     fn clear(&self) {
         if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
             let _ = e.delete_credential();
         }
+    }
+}
+
+#[cfg(test)]
+mod persist_tests {
+    use super::*;
+
+    struct Store(bool);
+    impl SessionStore for Store {
+        fn load(&self) -> Option<String> {
+            None
+        }
+        fn save(&self, _json: &str) -> Result<(), String> {
+            if self.0 { Ok(()) } else { Err("no secret service".into()) }
+        }
+        fn clear(&self) {}
+    }
+
+    #[test]
+    fn persist_session_reports_failure() {
+        assert_eq!(
+            persist_session(&Store(false), "{}"),
+            Some("Couldn't save your sign-in to the system keychain, so you'll need to sign in again next time.")
+        );
+    }
+
+    #[test]
+    fn persist_session_ok() {
+        assert_eq!(persist_session(&Store(true), "{}"), None);
     }
 }
 
@@ -167,7 +209,7 @@ pub async fn auth_status(state: State<'_, AppState>) -> Result<Option<String>, S
     egs.set_user_details(saved);
     if egs.login().await {
         let u = egs.user_details();
-        state.session.save(&slim_session(&u));
+        persist_session(state.session.as_ref(), &slim_session(&u));
         Ok(Some(display_name(&u)))
     } else {
         state.session.clear();
@@ -182,9 +224,12 @@ pub async fn complete_login(app: &AppHandle, code: String) -> Result<String, Str
     match egs.try_auth_code(None, Some(code)).await {
         Ok(true) => {
             let u = egs.user_details();
-            state.session.save(&slim_session(&u));
+            let warning = persist_session(state.session.as_ref(), &slim_session(&u));
             let name = display_name(&u);
             let _ = app.emit("auth-changed", Some(name.clone()));
+            if let Some(w) = warning {
+                let _ = app.emit("auth-warning", w);
+            }
             Ok(name)
         }
         Ok(false) => {
@@ -262,7 +307,7 @@ pub async fn ensure_session(
         if !egs.login().await {
             return Err(crate::error::AppError::NotLoggedIn);
         }
-        state.session.save(&slim_session(&egs.user_details()));
+        persist_session(state.session.as_ref(), &slim_session(&egs.user_details()));
     }
     egs.user_details()
         .account_id
