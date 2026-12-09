@@ -43,21 +43,76 @@ pub fn strip_html(s: &str) -> String {
             _ => {}
         }
     }
-    let text = text
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
+    let text = decode_entities(&text);
     let words: Vec<&str> = text
         .split_whitespace()
         .filter(|w| {
             let l = w.to_ascii_lowercase();
-            !(l.starts_with("http://") || l.starts_with("https://") || l.starts_with("www."))
+            !(l.contains("http://") || l.contains("https://") || l.contains("www."))
         })
         .collect();
     words.join(" ").chars().take(MAX_WEAK).collect()
+}
+
+/// Decodes `&#NNN;`, `&#xHH;` and the common named entities; anything else is left as written.
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        // An entity is short: look for its ';' within the next 12 characters (not bytes).
+        let end = rest
+            .char_indices()
+            .take(12)
+            .find(|&(_, c)| c == ';')
+            .map(|(i, _)| i);
+        let decoded = end.and_then(|e| {
+            let name = &rest[1..e];
+            let c = if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
+                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+            } else if let Some(dec) = name.strip_prefix('#') {
+                dec.parse().ok().and_then(char::from_u32)
+            } else {
+                match name {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" | "rsquo" | "lsquo" => Some('\''),
+                    "nbsp" => Some(' '),
+                    "rdquo" | "ldquo" => Some('"'),
+                    "ndash" | "mdash" => Some('-'),
+                    _ => None,
+                }
+            }?;
+            Some((c, e + 1))
+        });
+        match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Lowercased, with curly quotes made straight, so "don't" matches a description's curly apostrophe.
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            c => c,
+        })
+        .collect()
 }
 
 pub fn fab_docs(lib: &FabLibrary) -> Vec<Doc> {
@@ -73,8 +128,8 @@ pub fn fab_docs(lib: &FabLibrary) -> Vec<Doc> {
                 source: "fab".into(),
                 id: a.asset_id.clone(),
                 title: a.title.clone(),
-                strong: strong.to_lowercase(),
-                weak: strip_html(&a.description).to_lowercase(),
+                strong: fold(&strong),
+                weak: fold(&strip_html(&a.description)),
             }
         })
         .collect()
@@ -95,7 +150,7 @@ pub fn free_docs(lib: LibraryId, items: &[CatalogItem]) -> Vec<Doc> {
                 source: lib.key().into(),
                 id: i.id.clone(),
                 title: i.title.clone(),
-                strong: strong.to_lowercase(),
+                strong: fold(&strong),
                 weak: String::new(),
             }
         })
@@ -104,7 +159,7 @@ pub fn free_docs(lib: LibraryId, items: &[CatalogItem]) -> Vec<Doc> {
 
 /// Hits for `query`, ordered: Fab before free, tier 1 before 2, then title A to Z.
 pub fn rank(query: &str, docs: &[Doc], sources: &[String]) -> Vec<Hit> {
-    let q = query.to_lowercase();
+    let q = fold(query);
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.is_empty() {
         return Vec::new();
@@ -401,5 +456,41 @@ mod tests {
         f.set_modified(SystemTime::now() + std::time::Duration::from_secs(60))
             .unwrap();
         assert_ne!(before, corpus_key(d.path()));
+    }
+
+    #[test]
+    fn urls_glued_to_punctuation_dont_match() {
+        let s = strip_html("Watch it (https://youtube.com/x) or Video:https://vimeo.com/1 now");
+        for w in ["youtube", "vimeo"] {
+            assert!(!s.contains(w), "{w} in {s}");
+        }
+        assert!(s.contains("Watch it") && s.contains("now"), "{s}");
+    }
+
+    #[test]
+    fn numeric_entities_and_curly_quotes_match_plain_apostrophe() {
+        let lib = FabLibrary {
+            results: vec![
+                fab_asset(
+                    "d",
+                    "Kit",
+                    &[],
+                    "<p>Don&#8217;t miss the &#x201C;castle&#x201D;</p>",
+                ),
+                fab_asset("a", "Artist\u{2019}s Studio", &[], ""),
+            ],
+            ..Default::default()
+        };
+        let d = fab_docs(&lib);
+        assert_eq!(ids(rank("don't", &d, &all())), ["d"]);
+        assert_eq!(ids(rank("\"castle\"", &d, &all())), ["d"]);
+        assert_eq!(ids(rank("artist's", &d, &all())), ["a"]);
+    }
+
+    #[test]
+    fn ampersand_before_non_ascii_text_is_kept() {
+        let s = "Tom &\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} caf\u{e9}";
+        assert_eq!(strip_html(s), s);
+        assert_eq!(strip_html("A &amp B"), "A &amp B");
     }
 }
