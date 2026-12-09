@@ -37,7 +37,7 @@ export type JobState =
 export interface Progress {
   /** Queue row id: asset id for downloads, `copy:{assetId}:{project}` for copies. */
   key: string;
-  kind: "download" | "copy";
+  kind: "download" | "copy" | "free";
   /** Project name for copies. */
   target: string | null;
   assetId: string;
@@ -89,6 +89,49 @@ export interface AddCheck {
   conflicts: number;
 }
 
+export type LibraryKey = "polyhaven" | "ambientcg";
+export type AssetKind = "material" | "hdri" | "model" | "decal" | "other";
+
+export interface License {
+  slug: string;
+  label: string;
+  url: string;
+  /** May be used in something sold or published commercially. */
+  commercial: boolean;
+  /** The author must be credited. */
+  attribution: boolean;
+}
+
+export interface CatalogItem {
+  source: "polyHaven" | "ambientCg";
+  id: string;
+  title: string;
+  kind: AssetKind;
+  categories: string[];
+  tags: string[];
+  thumbnail: string | null;
+  pageUrl: string;
+  author: string | null;
+  license: License;
+  sizes: string[];
+}
+
+export interface CatalogView {
+  items: CatalogItem[];
+  /** Unix seconds. */
+  fetchedAt: number;
+  /** Set when the refresh failed and the saved list is shown. */
+  note: string | null;
+}
+
+/** Sizes of one asset in the free-library folder. */
+export interface AssetState {
+  complete: string[];
+  incomplete: string[];
+}
+
+export type FreeStart = "queued" | "alreadyComplete" | "alreadyQueued" | "noFolder";
+
 export const api = {
   authStatus: () => invoke<string | null>("auth_status"),
   openLoginWindow: () => invoke<void>("open_login_window"),
@@ -118,6 +161,16 @@ export const api = {
   ) => invoke<string[]>("start_add_to_project", { assetIds, projectPath, preferred, policy }),
   repairAsset: (assetId: string, engineVersion: string, files: string[]) =>
     invoke<void>("repair_asset", { assetId, engineVersion, files }),
+  getCatalog: (lib: LibraryKey, refresh: boolean) => invoke<CatalogView>("get_catalog", { lib, refresh }),
+  getFreeStates: (lib: LibraryKey) => invoke<Record<string, AssetState>>("get_free_states", { lib }),
+  getFreeLibrary: () => invoke<string | null>("get_free_library"),
+  setFreeLibrary: (path: string) => invoke<void>("set_free_library", { path }),
+  getFreeSize: () => invoke<string>("get_free_size"),
+  setFreeSize: (size: string) => invoke<void>("set_free_size", { size }),
+  getLastTab: () => invoke<string>("get_last_tab"),
+  setLastTab: (tab: string) => invoke<void>("set_last_tab", { tab }),
+  startFreeDownload: (lib: LibraryKey, id: string, size: string) =>
+    invoke<FreeStart>("start_free_download", { lib, id, size }),
 };
 
 export const events = {

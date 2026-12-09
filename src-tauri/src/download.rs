@@ -964,6 +964,17 @@ impl JobInfo {
             engine_version: job.engine_version.clone(),
         }
     }
+    /// A free-library download; the queue key is `<library>:<id>:<size>`.
+    pub fn free(key: &str, title: &str, size: &str) -> Self {
+        JobInfo {
+            key: key.to_string(),
+            kind: "free",
+            target: None,
+            asset_id: key.to_string(),
+            title: title.to_string(),
+            engine_version: size.to_string(),
+        }
+    }
 }
 
 pub fn emit(
