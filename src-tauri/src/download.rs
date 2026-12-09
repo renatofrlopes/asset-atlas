@@ -923,8 +923,8 @@ pub async fn ensure_downloaded(
     {
         let _g = state.index_lock.lock().unwrap();
         let mut idx = crate::index::DownloadIndex::load(&state.data_dir);
-        idx.0.insert(
-            job.asset_id.clone(),
+        idx.insert(
+            &job.asset_id,
             crate::index::IndexEntry {
                 artifact_id: job.artifact_id.clone(),
                 build_version: manifest.build_version.clone(),

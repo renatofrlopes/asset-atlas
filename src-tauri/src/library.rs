@@ -48,7 +48,7 @@ pub fn to_library_items(
                 .filter(|f| f.incomplete)
                 .map(|f| f.engine_version.clone())
                 .collect();
-            if let Some(e) = index.0.get(&a.asset_id) {
+            for e in index.entries(&a.asset_id) {
                 let complete = local.iter().any(|f| {
                     !f.incomplete
                         && f.path
@@ -176,6 +176,33 @@ mod tests {
     }
 
     #[test]
+    fn index_marks_each_recorded_version() {
+        // folders renamed so only the index links them to the asset
+        let lf = |name: &str, ver: &str| LocalFolder {
+            path: PathBuf::from("V:/").join(name),
+            title_key: crate::vault::normalize(name),
+            engine_version: ver.into(),
+            incomplete: false,
+        };
+        let local = vec![lf("Cars A UE_5.6", "5.6"), lf("Cars B UE_5.7", "5.7")];
+        let mut idx = DownloadIndex::default();
+        for (ver, folder) in [("5.6", "Cars A UE_5.6"), ("5.7", "Cars B UE_5.7")] {
+            idx.insert(
+                "id1",
+                crate::index::IndexEntry {
+                    artifact_id: "art1".into(),
+                    build_version: "b".into(),
+                    engine_version: ver.into(),
+                    folder: folder.into(),
+                },
+            );
+        }
+        let items = to_library_items(&lib(), &local, &idx);
+        let cars = items.iter().find(|i| i.asset_id == "id1").unwrap();
+        assert_eq!(cars.downloaded, vec!["5.6", "5.7"]);
+    }
+
+    #[test]
     fn newest_engine_numeric() {
         let item = LibraryItem {
             asset_id: "a".into(),
@@ -238,9 +265,7 @@ pub fn target_folder(
     let folders = scan_vault(&vault);
     let index = DownloadIndex::load(&state.data_dir);
     let index_folder = index
-        .0
-        .get(asset_id)
-        .filter(|e| e.engine_version == engine_version)
+        .get(asset_id, engine_version)
         .map(|e| e.folder.as_str());
     let key = crate::vault::normalize(title);
     let key_shared = load_cached_library(state).is_some_and(|lib| {
