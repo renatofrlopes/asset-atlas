@@ -1,5 +1,6 @@
 //! Free asset libraries: shared catalog types, licenses and size handling.
 pub mod ambientcg;
+pub mod catalog;
 pub mod polyhaven;
 
 use serde::{Deserialize, Serialize};
