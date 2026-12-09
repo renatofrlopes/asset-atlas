@@ -1,0 +1,233 @@
+//! Discovering Unreal Engine projects on this machine.
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UeProject {
+    pub name: String,
+    /// Full path of the .uproject file.
+    pub path: String,
+    /// Project folder (contains Content).
+    pub dir: String,
+    pub engine_version: Option<String>,
+    pub last_opened: Option<String>,
+}
+
+/// Parses `RecentlyOpenedProjectFiles=(ProjectName="…",LastOpenTime=…)` lines.
+pub fn parse_recent(ini: &str) -> Vec<(PathBuf, String)> {
+    ini.lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix("RecentlyOpenedProjectFiles=")?;
+            let after = rest.split_once("ProjectName=\"")?.1;
+            let (path, tail) = after.split_once('"')?;
+            let time = tail
+                .split_once("LastOpenTime=")
+                .map(|(_, t)| t.trim_end_matches(')').trim().to_string())
+                .unwrap_or_default();
+            (!path.is_empty()).then(|| (PathBuf::from(path), time))
+        })
+        .collect()
+}
+
+/// `EngineAssociation` when it is a plain version like "5.8".
+pub fn uproject_version(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let ver = v.get("EngineAssociation")?.as_str()?.trim();
+    let (maj, min) = ver.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    (digits(maj) && digits(min)).then(|| ver.to_string())
+}
+
+fn key(p: &Path) -> String {
+    p.display().to_string().replace('/', "\\").to_lowercase()
+}
+
+/// The path as stored on disk (real casing, backslashes), without the `\\?\` prefix.
+fn on_disk(path: &Path) -> Option<PathBuf> {
+    let c = std::fs::canonicalize(path).ok()?;
+    let s = c.display().to_string();
+    Some(match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => c,
+    })
+}
+
+fn project_at(path: &Path, last_opened: Option<String>) -> Option<UeProject> {
+    if !path.is_file() {
+        return None;
+    }
+    let path = &on_disk(path)?;
+    let engine_version = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|j| uproject_version(&j));
+    Some(UeProject {
+        name: path.file_stem()?.to_string_lossy().to_string(),
+        path: path.display().to_string(),
+        dir: path.parent()?.display().to_string(),
+        engine_version,
+        last_opened,
+    })
+}
+
+pub fn discover(local_appdata: &Path, extra: &[PathBuf]) -> Vec<UeProject> {
+    use std::collections::HashMap;
+    // key -> (path as first seen, newest LastOpenTime)
+    let mut recent: HashMap<String, (PathBuf, String)> = HashMap::new();
+    if let Ok(versions) = std::fs::read_dir(local_appdata.join("UnrealEngine")) {
+        for v in versions.flatten() {
+            let ini = v
+                .path()
+                .join("Saved/Config/WindowsEditor/EditorSettings.ini");
+            let Ok(text) = std::fs::read_to_string(ini) else {
+                continue;
+            };
+            for (path, time) in parse_recent(&text) {
+                let e = recent
+                    .entry(key(&path))
+                    .or_insert_with(|| (path.clone(), String::new()));
+                if time > e.1 {
+                    e.1 = time;
+                }
+            }
+        }
+    }
+    let mut detected: Vec<UeProject> = recent
+        .into_values()
+        .filter_map(|(path, time)| project_at(&path, (!time.is_empty()).then_some(time)))
+        .collect();
+    detected.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+    let seen: std::collections::HashSet<String> =
+        detected.iter().map(|p| key(Path::new(&p.path))).collect();
+    let mut extras: Vec<UeProject> = extra
+        .iter()
+        .filter(|p| !seen.contains(&key(p)))
+        .filter_map(|p| project_at(p, None))
+        .collect();
+    extras.sort_by_key(|p| p.name.to_lowercase());
+    extras.dedup_by_key(|p| key(Path::new(&p.path)));
+    detected.extend(extras);
+    detected
+}
+
+// ───────────────────────── Tauri commands ─────────────────────────
+
+use crate::state::AppState;
+use tauri::State;
+
+#[tauri::command]
+pub fn list_projects(state: State<'_, AppState>) -> Vec<UeProject> {
+    let extra = state.config.lock().unwrap().extra_projects.clone();
+    dirs::data_local_dir()
+        .map(|d| discover(&d, &extra))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn add_project(state: State<'_, AppState>, path: String) -> Result<UeProject, String> {
+    let p = PathBuf::from(&path);
+    if p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("uproject"))
+        != Some(true)
+    {
+        return Err("Pick a .uproject file.".into());
+    }
+    let project = project_at(&p, None).ok_or("That .uproject file doesn't exist.")?;
+    let mut cfg = state.config.lock().unwrap();
+    if !cfg.extra_projects.iter().any(|e| key(e) == key(&p)) {
+        cfg.extra_projects.push(p);
+        cfg.save(&state.data_dir).map_err(|e| e.to_string())?;
+    }
+    Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn parses_recent_lines() {
+        let ini = "[/Script/UnrealEd.EditorSettings]\r\nCreatedProjectPaths=D:\\Projects\r\n\
+RecentlyOpenedProjectFiles=(ProjectName=\"D:/My Projects/Alpha/Alpha.uproject\",LastOpenTime=2026.12.09-00.41.53)\r\n\
+RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastOpenTime=2026.12.04-00.14.42)\r\n";
+        let r = parse_recent(ini);
+        assert_eq!(r.len(), 2);
+        assert_eq!(
+            r[0].0,
+            PathBuf::from("D:/My Projects/Alpha/Alpha.uproject")
+        );
+        assert_eq!(r[0].1, "2026.12.09-00.41.53");
+    }
+
+    #[test]
+    fn uproject_version_unknown_for_guid_or_garbage() {
+        assert_eq!(
+            uproject_version(r#"{"FileVersion":3,"EngineAssociation":"5.8"}"#),
+            Some("5.8".into())
+        );
+        assert_eq!(
+            uproject_version(r#"{"EngineAssociation":"{A1B2C3D4-0000-1111-2222-333344445555}"}"#),
+            None
+        );
+        assert_eq!(uproject_version(r#"{"EngineAssociation":""}"#), None);
+        assert_eq!(uproject_version("nope"), None);
+    }
+
+    fn make_project(root: &Path, rel: &str, ver: &str) -> PathBuf {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, format!(r#"{{"EngineAssociation":"{ver}"}}"#)).unwrap();
+        p
+    }
+
+    fn write_ini(appdata: &Path, ver: &str, entries: &[(&Path, &str)]) {
+        let dir = appdata.join(format!("UnrealEngine/{ver}/Saved/Config/WindowsEditor"));
+        fs::create_dir_all(&dir).unwrap();
+        let mut s = String::from("[/Script/UnrealEd.EditorSettings]\n");
+        for (p, t) in entries {
+            s += &format!(
+                "RecentlyOpenedProjectFiles=(ProjectName=\"{}\",LastOpenTime={t})\n",
+                p.display()
+            );
+        }
+        fs::write(dir.join("EditorSettings.ini"), s).unwrap();
+    }
+
+    #[test]
+    fn merges_dedupes_and_drops_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let appdata = d.path().join("appdata");
+        let old = make_project(d.path(), "Old/Old.uproject", "5.7");
+        let new = make_project(d.path(), "New/New.uproject", "5.8");
+        let extra = make_project(d.path(), "Extra/Extra.uproject", "{GUID}");
+        let new_alt = PathBuf::from(new.display().to_string().to_uppercase().replace('\\', "/"));
+        let missing = d.path().join("Gone/Gone.uproject");
+        write_ini(
+            &appdata,
+            "5.7",
+            &[
+                (&old, "2026.01.01-10.00.00"),
+                (&missing, "2026.12.01-10.00.00"),
+            ],
+        );
+        write_ini(
+            &appdata,
+            "5.8",
+            &[
+                (&new_alt, "2026.12.09-00.41.53"),
+                (&new, "2026.11.01-00.00.00"),
+            ],
+        );
+
+        let list = discover(&appdata, &[extra.clone(), old.clone()]);
+        let names: Vec<_> = list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["New", "Old", "Extra"]);
+        assert_eq!(list[0].engine_version.as_deref(), Some("5.8"));
+        assert_eq!(list[0].last_opened.as_deref(), Some("2026.12.09-00.41.53"));
+        assert_eq!(list[2].engine_version, None);
+        assert_eq!(list[2].last_opened, None);
+        assert_eq!(PathBuf::from(&list[1].dir), old.parent().unwrap());
+    }
+}

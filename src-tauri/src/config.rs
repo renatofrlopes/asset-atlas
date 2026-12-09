@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     pub vault_override: Option<PathBuf>,
     pub max_concurrent_assets: u8,
+    pub extra_projects: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -14,6 +15,7 @@ impl Default for Config {
         Config {
             vault_override: None,
             max_concurrent_assets: 3,
+            extra_projects: vec![],
         }
     }
 }
@@ -57,6 +59,7 @@ mod tests {
         let c = Config {
             vault_override: Some(PathBuf::from("X:\\v")),
             max_concurrent_assets: 5,
+            extra_projects: vec![PathBuf::from("E:\\P\\P.uproject")],
         };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
