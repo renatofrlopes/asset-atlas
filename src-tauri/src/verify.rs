@@ -223,6 +223,7 @@ pub async fn verify_asset(
             .await
             .map_err(|e| e.to_string())?
     };
+    crate::sizes::record(&state, &artifact, &manifest);
     let h = app.clone();
     let id = asset_id.clone();
     tauri::async_runtime::spawn_blocking(move || {

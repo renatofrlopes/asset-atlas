@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, events, type DownloadJob, type LibraryItem, type Progress, type VerifyReport } from "./api";
+import { api, events, type DownloadJob, type LibraryItem, type Progress, type SizeInfo, type VerifyReport } from "./api";
 
 type Filter = "all" | "downloaded" | "missing";
 const PAGE = 200;
@@ -17,7 +17,76 @@ const state = {
   vault: null as string | null,
   loading: false,
   error: null as string | null,
+  sizes: new Map<string, SizeInfo | "loading" | "error">(),
 };
+
+// ───────────── lazy size lookups (visible rows only, 2 at a time) ─────────────
+
+const sizeQueue: { item: LibraryItem; artifactId: string }[] = [];
+let sizeInFlight = 0;
+let sizePausedUntil = 0;
+
+function requestSize(item: LibraryItem, artifactId: string) {
+  if (state.sizes.has(artifactId)) return;
+  state.sizes.set(artifactId, "loading");
+  sizeQueue.push({ item, artifactId });
+  pumpSizes();
+}
+
+function pumpSizes() {
+  const wait = sizePausedUntil - Date.now();
+  if (wait > 0) {
+    setTimeout(pumpSizes, wait);
+    return;
+  }
+  while (sizeInFlight < 2 && sizeQueue.length) {
+    const { item, artifactId } = sizeQueue.shift()!;
+    sizeInFlight++;
+    api
+      .getAssetSize(item.assetId, item.namespace, artifactId)
+      .then((s) => state.sizes.set(artifactId, s))
+      .catch((e) => {
+        if (String(e).includes("403")) {
+          // Fab is rate-limiting: put it back and pause background lookups for a minute.
+          state.sizes.set(artifactId, "loading");
+          sizeQueue.unshift({ item, artifactId });
+          sizePausedUntil = Date.now() + 60_000;
+        } else {
+          state.sizes.set(artifactId, "error");
+        }
+      })
+      .finally(() => {
+        sizeInFlight--;
+        updateSizeCells();
+        pumpSizes();
+      });
+  }
+}
+
+const sizeObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    const cell = e.target as HTMLElement;
+    sizeObserver.unobserve(cell);
+    const item = state.items.find((i) => i.assetId === cell.dataset.asset);
+    if (item && cell.dataset.artifact) requestSize(item, cell.dataset.artifact);
+  }
+});
+
+function sizeText(artifactId: string | null): { text: string; title: string } {
+  const s = artifactId ? state.sizes.get(artifactId) : undefined;
+  if (!s || s === "loading") return { text: "…", title: "" };
+  if (s === "error") return { text: "?", title: "Size unavailable" };
+  return { text: fmtBytes(s.install), title: `Download: ${fmtBytes(s.download)}` };
+}
+
+function updateSizeCells() {
+  document.querySelectorAll<HTMLElement>("td.size").forEach((td) => {
+    const { text, title } = sizeText(td.dataset.artifact ?? null);
+    td.textContent = text;
+    td.title = title;
+  });
+}
 
 const app = document.getElementById("app")!;
 
@@ -284,6 +353,7 @@ function render() {
 
 function renderTable() {
   if (!tableHost) return;
+  sizeObserver.disconnect();
   const items = visibleItems();
   countLabel.textContent = `${items.length} of ${state.items.length} titles`;
   selButton.textContent = `Download selected (${state.selected.size})`;
@@ -313,6 +383,7 @@ function renderTable() {
     el("th", { textContent: "✔", title: "Downloaded" }),
     el("th", {}),
     el("th", { textContent: "Title" }),
+    el("th", { textContent: "Size", className: "num" }),
     el("th", { textContent: "UE" }),
     el("th", { textContent: "" }),
   );
@@ -340,7 +411,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
     renderTable();
   };
   const ver = chosenVersion(item);
-  const select = el("select");
+  const select = el("select", { className: "ver" });
   for (const v of allVersions(item)) {
     const mark = item.downloaded.includes(v) ? " ✔" : "";
     select.append(el("option", { value: v, textContent: v + mark, selected: v === ver }));
@@ -350,6 +421,14 @@ function row(item: LibraryItem): HTMLTableRowElement {
     renderTable();
   };
   const isDownloaded = ver !== null && item.downloaded.includes(ver);
+  const artifactId = ver ? (item.versions.find((v) => v.engineVersions.includes(ver))?.artifactId ?? null) : null;
+  const size = sizeText(artifactId);
+  const sizeCell = el("td", { className: "size num", textContent: size.text, title: size.title });
+  sizeCell.dataset.asset = item.assetId;
+  if (artifactId) {
+    sizeCell.dataset.artifact = artifactId;
+    if (!state.sizes.has(artifactId)) sizeObserver.observe(sizeCell);
+  }
   const job = state.jobs.get(item.assetId);
   const verifying = state.verifying.get(item.assetId);
   let actions: Node;
@@ -384,6 +463,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
     }),
     el("td", {}, thumb),
     el("td", { className: "title", textContent: item.title }),
+    sizeCell,
     el("td", {}, select),
     el("td", {}, actions),
   );
@@ -496,6 +576,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
 
 async function startMain() {
   state.vault = await api.getVault();
+  for (const [k, v] of Object.entries(await api.getCachedSizes())) state.sizes.set(k, v);
   render();
   await loadLibrary(false);
 }

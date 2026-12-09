@@ -30,6 +30,7 @@ pub struct ManifestFile {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AssetManifest {
     pub build_version: String,
+    pub download_size: u64,
     pub files: Vec<ManifestFile>,
     pub chunk_sha: HashMap<String, String>,
 }
@@ -109,6 +110,7 @@ pub fn to_asset_manifest(m: &DownloadManifest) -> Result<AssetManifest, AppError
     }
     Ok(AssetManifest {
         build_version: m.build_version_string.clone(),
+        download_size: m.total_download_size() as u64,
         files,
         chunk_sha: m
             .chunk_sha_list
@@ -145,6 +147,26 @@ pub async fn fetch_manifest(
     ns: &str,
     asset: &str,
 ) -> Result<AssetManifest, AppError> {
+    fetch_with_retries(api, artifact, ns, asset, MANIFEST_RETRIES).await
+}
+
+/// Single attempt, for background lookups that must not hold the session lock through backoff.
+pub async fn fetch_manifest_once(
+    api: &impl ManifestApi,
+    artifact: &str,
+    ns: &str,
+    asset: &str,
+) -> Result<AssetManifest, AppError> {
+    fetch_with_retries(api, artifact, ns, asset, 0).await
+}
+
+async fn fetch_with_retries(
+    api: &impl ManifestApi,
+    artifact: &str,
+    ns: &str,
+    asset: &str,
+    retries: u32,
+) -> Result<AssetManifest, AppError> {
     let mut attempt = 0;
     let infos = loop {
         match api
@@ -153,7 +175,7 @@ pub async fn fetch_manifest(
             .map_err(map_err)
         {
             Ok(i) => break i,
-            Err(e) if retryable(&e) && attempt < MANIFEST_RETRIES => {
+            Err(e) if retryable(&e) && attempt < retries => {
                 tokio::time::sleep(MANIFEST_BACKOFF * 2u32.pow(attempt)).await;
                 attempt += 1;
             }
@@ -208,6 +230,8 @@ mod tests {
             m.data_group_list.insert("G2".into(), 4);
         }
         m.chunk_sha_list = Some(HashMap::from([("G1".to_string(), "11".repeat(20))]));
+        m.chunk_filesize_list.insert("G1".into(), 1000);
+        m.chunk_filesize_list.insert("G2".into(), 234);
         m.custom_fields = Some(HashMap::from([(
             "SourceURL".to_string(),
             "https://cdn.example/base".to_string(),
@@ -230,6 +254,7 @@ mod tests {
         assert_eq!(f.parts[1].offset, 5);
         assert_eq!(a.chunk_sha.get("G1"), Some(&"11".repeat(20)));
         assert_eq!(a.total_size(), 17);
+        assert_eq!(a.download_size, 1234);
     }
 
     #[test]
@@ -285,6 +310,20 @@ mod tests {
             Err(AppError::ManifestBlocked)
         );
         assert_eq!(f.calls.get(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fetch_once_does_not_retry() {
+        let f = Fake {
+            calls: Cell::new(0),
+            fail_asset: Some(|| EpicAPIError::FabTimeout),
+            bad_base: "",
+        };
+        assert_eq!(
+            fetch_manifest_once(&f, "a", "n", "i").await,
+            Err(AppError::ManifestBlocked)
+        );
+        assert_eq!(f.calls.get(), 1);
     }
 
     #[tokio::test(start_paused = true)]

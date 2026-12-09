@@ -56,6 +56,11 @@ export interface VerifyReport {
   bad: [string, FileStatus][];
 }
 
+export interface SizeInfo {
+  install: number;
+  download: number;
+}
+
 export const api = {
   authStatus: () => invoke<string | null>("auth_status"),
   openLoginWindow: () => invoke<void>("open_login_window"),
@@ -70,6 +75,9 @@ export const api = {
   cancelDownload: (assetId: string) => invoke<void>("cancel_download", { assetId }),
   setParallel: (n: number) => invoke<void>("set_parallel", { n }),
   getParallel: () => invoke<number>("get_parallel"),
+  getCachedSizes: () => invoke<Record<string, SizeInfo>>("get_cached_sizes"),
+  getAssetSize: (assetId: string, namespace: string, artifactId: string) =>
+    invoke<SizeInfo>("get_asset_size", { assetId, namespace, artifactId }),
   repairAsset: (assetId: string, engineVersion: string, files: string[]) =>
     invoke<void>("repair_asset", { assetId, engineVersion, files }),
 };

@@ -5,6 +5,7 @@ pub mod error;
 pub mod index;
 pub mod library;
 pub mod manifest;
+pub mod sizes;
 pub mod state;
 pub mod vault;
 pub mod verify;
@@ -27,6 +28,8 @@ pub fn run() {
             download::set_parallel,
             download::get_parallel,
             download::repair_asset,
+            sizes::get_asset_size,
+            sizes::get_cached_sizes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
