@@ -46,7 +46,7 @@ export type JobState =
 export interface Progress {
   /** Queue row id: asset id for downloads, `copy:{assetId}:{project}` for copies. */
   key: string;
-  kind: "download" | "copy" | "free";
+  kind: "download" | "copy" | "free" | "freeCopy";
   /** Project name for copies. */
   target: string | null;
   assetId: string;
@@ -87,6 +87,12 @@ export interface UeProject {
   dir: string;
   engineVersion: string | null;
   lastOpened: string | null;
+}
+
+export interface FreeAddCheck {
+  size: string;
+  needsDownload: boolean;
+  conflicts: number;
 }
 
 export type VersionCheck = "same" | "assetOlder" | "assetNewer" | "unknown";
@@ -190,6 +196,11 @@ export const api = {
   setLastTab: (tab: string) => invoke<void>("set_last_tab", { tab }),
   startFreeDownload: (lib: LibraryKey, id: string, size: string) =>
     invoke<FreeStart>("start_free_download", { lib, id, size }),
+  checkFreeAdd: (lib: LibraryKey, id: string, projectPath: string) =>
+    invoke<FreeAddCheck>("check_free_add", { lib, id, projectPath }),
+  /** False when the same add is already queued. */
+  startFreeAdd: (lib: LibraryKey, id: string, projectPath: string, policy: ConflictPolicy) =>
+    invoke<boolean>("start_free_add", { lib, id, projectPath, policy }),
 };
 
 export const events = {
