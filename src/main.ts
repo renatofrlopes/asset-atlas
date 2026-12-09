@@ -176,13 +176,18 @@ const isActive = (p?: Progress) =>
 
 // ───────────── actions ─────────────
 
-async function loadLibrary(refresh: boolean) {
+/** Returns true when the list came from Epic (not just the local cache). */
+async function loadLibrary(refresh: boolean): Promise<boolean> {
   state.loading = true;
   state.error = null;
   render();
+  let fresh = refresh;
   try {
     state.items = await api.getLibrary(refresh);
-    if (!refresh && state.items.length === 0) state.items = await api.getLibrary(true);
+    if (!refresh && state.items.length === 0) {
+      state.items = await api.getLibrary(true);
+      fresh = true;
+    }
   } catch (e) {
     state.error = String(e);
     if (String(e).includes("Not logged in")) {
@@ -191,6 +196,17 @@ async function loadLibrary(refresh: boolean) {
   } finally {
     state.loading = false;
     render();
+  }
+  return fresh;
+}
+
+/** Updates the list from Epic in the background (new purchases), keeping the cached list on error. */
+async function refreshLibraryQuietly() {
+  try {
+    state.items = await api.getLibrary(true);
+    renderTable();
+  } catch {
+    // offline or rate-limited: the cached list stays; "Refresh library" reports errors.
   }
 }
 
@@ -611,11 +627,15 @@ function row(item: LibraryItem): HTMLTableRowElement {
     sizeCell.dataset.artifact = artifactId;
     if (!state.sizes.has(artifactId)) sizeObserver.observe(sizeCell);
   }
-  const job = state.jobs.get(item.assetId);
+  // Any active job on this asset (its download, or a copy that may be downloading it) locks the row.
+  const job = [...state.jobs.values()].find((j) => j.assetId === item.assetId && isActive(j));
   const verifying = state.verifying.get(item.assetId);
   let actions: Node;
   if (isActive(job)) {
-    actions = el("span", { className: "muted", textContent: "In queue" });
+    actions = el("span", {
+      className: "muted",
+      textContent: job!.kind === "copy" ? `Adding to ${job!.target}` : "In queue",
+    });
   } else if (verifying) {
     actions = el("span", { className: "muted", textContent: `Verifying ${verifying}` });
   } else {
@@ -782,18 +802,27 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
 
 // ───────────── boot ─────────────
 
+let mainStarted = false;
+
+/** Loads the main view once per sign-in (login can report success twice: command + event). */
 async function startMain() {
+  if (mainStarted) return;
+  mainStarted = true;
   state.vault = await api.getVault();
   for (const [k, v] of Object.entries(await api.getCachedSizes())) state.sizes.set(k, v);
   render();
-  await loadLibrary(false);
+  const fresh = await loadLibrary(false);
+  if (!fresh && !state.error) refreshLibraryQuietly();
 }
 
 async function boot() {
   await events.onAuthChanged(async (name) => {
     state.user = name;
     if (name) await startMain();
-    else render();
+    else {
+      mainStarted = false;
+      render();
+    }
   });
   await events.onAuthError((msg) => {
     state.error = msg;
