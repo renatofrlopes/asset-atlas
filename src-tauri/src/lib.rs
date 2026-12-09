@@ -20,6 +20,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state::AppState::new())
         .setup(|app| {
             use tauri::{Emitter, Manager};
@@ -58,6 +59,15 @@ pub fn run() {
             projects::add_project,
             add::check_add_to_project,
             add::start_add_to_project,
+            sources::commands::get_catalog,
+            sources::commands::get_free_states,
+            sources::commands::get_free_library,
+            sources::commands::set_free_library,
+            sources::commands::get_free_size,
+            sources::commands::set_free_size,
+            sources::commands::get_last_tab,
+            sources::commands::set_last_tab,
+            sources::commands::start_free_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
