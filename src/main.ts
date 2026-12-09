@@ -1,10 +1,12 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
+import { onFreeJobEnded, renderFreeTab } from "./free";
 import {
   api,
   events,
   type ConflictPolicy,
   type DownloadJob,
+  type LibraryKey,
   type LibraryItem,
   type Progress,
   type SizeInfo,
@@ -31,7 +33,7 @@ const state = {
   sizes: new Map<string, SizeInfo | "loading" | "error">(),
 };
 
-// ───────────── lazy size lookups (visible rows only, 2 at a time) ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ lazy size lookups (visible rows only, 2 at a time) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const sizeQueue: { item: LibraryItem; artifactId: string }[] = [];
 let sizeInFlight = 0;
@@ -86,7 +88,7 @@ const sizeObserver = new IntersectionObserver((entries) => {
 
 function sizeText(artifactId: string | null): { text: string; title: string } {
   const s = artifactId ? state.sizes.get(artifactId) : undefined;
-  if (!s || s === "loading") return { text: "…", title: "" };
+  if (!s || s === "loading") return { text: "â€¦", title: "" };
   if (s === "error") return { text: "?", title: "Size unavailable" };
   return { text: fmtBytes(s.install), title: `Download: ${fmtBytes(s.download)}` };
 }
@@ -101,7 +103,44 @@ function updateSizeCells() {
 
 const app = document.getElementById("app")!;
 
-// ───────────── helpers ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ shell: tab bar, the active tab's view, and the queue (always visible) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+type Tab = "fab" | LibraryKey;
+const TABS: { id: Tab; label: string }[] = [
+  { id: "fab", label: "Fab" },
+  { id: "polyhaven", label: "Poly Haven" },
+  { id: "ambientcg", label: "ambientCG" },
+];
+let currentTab: Tab = "fab";
+const tabBar = document.createElement("nav");
+tabBar.className = "tabs";
+const view = document.createElement("div");
+view.className = "view";
+const queueHost = document.createElement("div");
+queueHost.className = "queue";
+
+function renderTabs() {
+  tabBar.replaceChildren(
+    ...TABS.map((t) =>
+      el("button", {
+        className: `tab ${currentTab === t.id ? "on" : ""}`,
+        textContent: t.label,
+        onclick: () => showTab(t.id),
+      }),
+    ),
+  );
+}
+
+function showTab(t: Tab) {
+  const changed = currentTab !== t;
+  currentTab = t;
+  if (changed) void api.setLastTab(t).catch(() => {});
+  renderTabs();
+  if (t === "fab") render();
+  else renderFreeTab(t, view, toast);
+}
+
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -175,7 +214,7 @@ const isActive = (p?: Progress) =>
   !!p &&
   (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading" || p.state === "copying");
 
-// ───────────── actions ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /** Returns true when the list came from Epic (not just the local cache). */
 async function loadLibrary(refresh: boolean): Promise<boolean> {
@@ -233,11 +272,11 @@ async function download(items: LibraryItem[]) {
 async function verify(item: LibraryItem) {
   const ver = chosenVersion(item);
   if (!ver) return;
-  state.verifying.set(item.assetId, "starting…");
+  state.verifying.set(item.assetId, "startingâ€¦");
   renderTable();
   try {
     const report = await api.verifyAsset(item.assetId, ver);
-    // A clean verify clears the ◐ marker on disk; reflect that in the list.
+    // A clean verify clears the â— marker on disk; reflect that in the list.
     if (report.bad.length === 0) await refreshLocalState();
     showReport(item, ver, report);
   } catch (e) {
@@ -263,7 +302,7 @@ function toast(msg: string) {
   setTimeout(() => t.remove(), 5000);
 }
 
-// ───────────── dialogs ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ dialogs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /** Modal dialog; resolves with the clicked button's value, or null when dismissed. */
 function ask(title: string, body: (Node | string)[], buttons: { label: string; value: string; primary?: boolean }[]) {
@@ -328,7 +367,7 @@ async function pickProject(): Promise<UeProject | null> {
         "div",
         { className: "row end" },
         el("button", {
-          textContent: "Browse for .uproject…",
+          textContent: "Browse for .uprojectâ€¦",
           onclick: async () => {
             const file = await open({ title: "Choose an Unreal project", filters: [{ name: "Unreal project", extensions: ["uproject"] }] });
             if (typeof file !== "string") return;
@@ -412,9 +451,10 @@ async function addToProject(items: LibraryItem[]) {
   }
 }
 
-// ───────────── views ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ views â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function renderLogin() {
+  if (currentTab !== "fab") return;
   const codeInput = el("input", { placeholder: "Paste authorization code or the JSON page", className: "code-input" });
   const err = el("p", { className: "error", textContent: state.error ?? "" });
   const submit = el("button", {
@@ -429,7 +469,7 @@ function renderLogin() {
       }
     },
   });
-  app.replaceChildren(
+  view.replaceChildren(
     el(
       "div",
       { className: "login" },
@@ -455,16 +495,16 @@ function renderLogin() {
 }
 
 let tableHost: HTMLElement;
-let queueHost: HTMLElement;
 let countLabel: HTMLElement;
 let selButton: HTMLButtonElement;
 let addSelButton: HTMLButtonElement;
 
 function render() {
+  if (currentTab !== "fab") return;
   if (!state.user) return renderLogin();
   const search = el("input", {
     type: "search",
-    placeholder: "Search your library by title…",
+    placeholder: "Search your library by titleâ€¦",
     value: state.search,
     className: "search",
   });
@@ -502,9 +542,8 @@ function render() {
   });
 
   tableHost = el("div", { className: "table-host" });
-  queueHost = el("div", { className: "queue" });
 
-  app.replaceChildren(
+  view.replaceChildren(
     el(
       "header",
       {},
@@ -512,13 +551,13 @@ function render() {
         "div",
         { className: "vault" },
         el("span", { className: "label", textContent: "VaultCache" }),
-        el("span", { className: "path", textContent: state.vault ?? "not found — choose a folder" }),
+        el("span", { className: "path", textContent: state.vault ?? "not found â€” choose a folder" }),
         el("button", { textContent: "Change", onclick: chooseVault }),
       ),
       el(
         "div",
         { className: "user" },
-        el("button", { textContent: state.loading ? "Loading…" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
+        el("button", { textContent: state.loading ? "Loadingâ€¦" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
         el("span", { textContent: state.user }),
         el("button", {
           textContent: "Log out",
@@ -540,15 +579,13 @@ function render() {
       addSelButton,
       el("label", { className: "parallel-label" }, "Parallel jobs ", parallel),
     ),
-    queueHost,
   );
   renderTable();
-  renderQueue();
   search.focus();
 }
 
 function renderTable() {
-  if (!tableHost) return;
+  if (!tableHost || currentTab !== "fab") return;
   sizeObserver.disconnect();
   const items = visibleItems();
   countLabel.textContent = `${items.length} of ${state.items.length} titles`;
@@ -558,7 +595,7 @@ function renderTable() {
   addSelButton.disabled = state.selected.size === 0;
 
   if (state.loading && !state.items.length) {
-    tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab library…" }));
+    tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab libraryâ€¦" }));
     return;
   }
   if (!items.length) {
@@ -578,7 +615,7 @@ function renderTable() {
     "tr",
     {},
     el("th", {}, allBox),
-    el("th", { textContent: "✔", title: "Downloaded" }),
+    el("th", { textContent: "âœ”", title: "Downloaded" }),
     el("th", {}),
     el("th", { textContent: "Title" }),
     el("th", { textContent: "Size", className: "num" }),
@@ -611,7 +648,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
   const ver = chosenVersion(item);
   const select = el("select", { className: "ver" });
   for (const v of allVersions(item)) {
-    const mark = item.downloaded.includes(v) ? " ✔" : item.incomplete.includes(v) ? " ◐" : "";
+    const mark = item.downloaded.includes(v) ? " âœ”" : item.incomplete.includes(v) ? " â—" : "";
     select.append(el("option", { value: v, textContent: v + mark, selected: v === ver }));
   }
   select.onchange = () => {
@@ -666,7 +703,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
     el("td", {}, box),
     el("td", {
       className: item.downloaded.length ? "check" : "check partial",
-      textContent: item.downloaded.length ? "✔" : item.incomplete.length ? "◐" : "",
+      textContent: item.downloaded.length ? "âœ”" : item.incomplete.length ? "â—" : "",
       title: [
         item.downloaded.length ? `Downloaded: UE ${item.downloaded.join(", ")}` : "",
         item.incomplete.length ? `Incomplete: UE ${item.incomplete.join(", ")}` : "",
@@ -684,7 +721,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
 
 const STATE_TEXT: Record<string, string> = {
   queued: "Queued",
-  fetchingManifest: "Fetching manifest…",
+  fetchingManifest: "Fetching manifestâ€¦",
   copying: "Copying",
   downloading: "Downloading",
   done: "Done",
@@ -693,7 +730,6 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 function renderQueue() {
-  if (!queueHost) return;
   const jobs = [...state.jobs.values()];
   if (!jobs.length) {
     queueHost.replaceChildren();
@@ -724,23 +760,29 @@ function renderQueue() {
       const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
       const info =
         (p.state === "downloading" || p.state === "copying") && p.totalBytes
-          ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
+          ? `${p.state === "copying" ? "Copying " : ""}${pct}% Â· ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} Â· ${fmtBytes(p.bytesPerSec)}/s`
           : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
       const item = state.items.find((i) => i.assetId === p.assetId);
+      const ended = p.state === "failed" || p.state === "cancelled";
       const btn = isActive(p)
         ? el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.key) })
-        : p.kind === "download" && (p.state === "failed" || p.state === "cancelled")
+        : p.kind === "download" && ended
           ? el("button", {
               textContent: "Retry",
               onclick: () => item && download([item]),
             })
-          : null;
+          : p.kind === "free" && ended
+            ? el("button", { textContent: "Retry", onclick: () => retryFree(p.key) })
+            : null;
       return el(
         "div",
         { className: `job ${p.state}` },
         el("span", {
           className: "job-title",
-          textContent: `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`,
+          textContent:
+            p.kind === "free"
+              ? `${p.title} (${p.engineVersion})`
+              : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` â†’ ${p.target}` : ""}`,
         }),
         bar,
         el("span", { className: "job-info", textContent: info }),
@@ -749,6 +791,18 @@ function renderQueue() {
     }),
   );
   list.scrollTop = keepScroll;
+}
+
+/** Retries a free-library row; its key is `<library>:<id>:<size>`. */
+async function retryFree(key: string) {
+  const [lib, id, size] = key.split(":");
+  try {
+    const r = await api.startFreeDownload(lib as LibraryKey, id, size);
+    if (r === "alreadyComplete") toast(`Already downloaded at ${size}.`);
+    else if (r === "noFolder") toast("Choose a library folder in the tab first.");
+  } catch (e) {
+    toast(`Could not retry: ${e}`);
+  }
 }
 
 function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
@@ -763,7 +817,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
           : "ok";
   const ok = r.bad.length === 0;
   dlg.append(
-    el("h2", { textContent: `${item.title} — UE ${ver}` }),
+    el("h2", { textContent: `${item.title} â€” UE ${ver}` }),
     el("p", { className: "muted", textContent: r.folder }),
     el("p", {
       className: ok ? "good" : "error",
@@ -774,7 +828,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
       : el(
           "ul",
           { className: "bad-list" },
-          ...r.bad.slice(0, 500).map(([path, s]) => el("li", { textContent: `${path} — ${describe(s)}` })),
+          ...r.bad.slice(0, 500).map(([path, s]) => el("li", { textContent: `${path} â€” ${describe(s)}` })),
         ),
     el(
       "div",
@@ -801,7 +855,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
   dlg.showModal();
 }
 
-// ───────────── boot ─────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ boot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 let mainStarted = false;
 
@@ -836,15 +890,25 @@ async function boot() {
     p = { ...state.jobs.get(p.key), ...p } as Progress;
     state.jobs.set(p.key, p);
     renderQueue();
-    if (p.state === "queued") renderTable();
-    // Any end state changes what's on disk (✔, ◐ or nothing), so re-read local state.
-    if (p.state === "done" || p.state === "failed" || p.state === "cancelled") refreshLocalState();
+    const ended = p.state === "done" || p.state === "failed" || p.state === "cancelled";
+    if (p.kind === "free") {
+      if (ended) onFreeJobEnded();
+      return;
+    }
+    if (p.state === "queued" && tableHost) renderTable();
+    // Any end state changes what's on disk (âœ”, â— or nothing), so re-read local state.
+    if (ended && state.user) refreshLocalState();
   });
   await events.onVerifyProgress((p) => {
     state.verifying.set(p.assetId, `${p.done}/${p.total}`);
     renderTable();
   });
-  app.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
+  const last = await api.getLastTab().catch(() => "fab");
+  currentTab = TABS.some((t) => t.id === last) ? (last as Tab) : "fab";
+  app.replaceChildren(tabBar, view, queueHost);
+  renderTabs();
+  if (currentTab !== "fab") renderFreeTab(currentTab, view, toast);
+  else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic sessionâ€¦" }));
   try {
     state.user = await api.authStatus();
   } catch (e) {

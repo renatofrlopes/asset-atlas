@@ -49,6 +49,12 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
 #app { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+.tabs { display: flex; gap: 2px; padding: 6px 16px 0; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.tab { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none; color: var(--muted); padding: 6px 16px; margin-bottom: -1px; }
+.tab:hover:not(:disabled) { color: var(--text); border-color: transparent; }
+.tab.on { background: var(--panel); color: var(--text); border-color: var(--line); border-bottom: 1px solid var(--panel); }
 
 button {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
