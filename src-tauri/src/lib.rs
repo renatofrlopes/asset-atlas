@@ -10,6 +10,7 @@ pub mod manifest;
 pub mod platform;
 pub mod projects;
 pub mod sizes;
+pub mod sources;
 pub mod state;
 pub mod vault;
 pub mod verify;
