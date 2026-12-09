@@ -1,0 +1,45 @@
+{
+ "hdri": {
+  "1k": {
+   "hdr": {
+    "size": 1622097,
+    "md5": "9d67f178c07118add802f982d9f1ce65",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/abandoned_parking_1k.hdr"
+   },
+   "exr": {
+    "size": 1426310,
+    "md5": "cde91e1653611197b97336332fa61f23",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/1k/abandoned_parking_1k.exr"
+   }
+  },
+  "2k": {
+   "hdr": {
+    "size": 6449449,
+    "md5": "9dfafbd4bd6372cb80b2974a6bdc5fa1",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/abandoned_parking_2k.hdr"
+   },
+   "exr": {
+    "size": 5496559,
+    "md5": "e3046a33b4e9640ad6497a27f94d3505",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/2k/abandoned_parking_2k.exr"
+   }
+  },
+  "4k": {
+   "hdr": {
+    "size": 25661358,
+    "md5": "ea5e366174c57a1a53a4a9818fd87799",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/abandoned_parking_4k.hdr"
+   },
+   "exr": {
+    "size": 21416098,
+    "md5": "48fad5e5f941f10d3b739127a1675db4",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/4k/abandoned_parking_4k.exr"
+   }
+  }
+ },
+ "tonemapped": {
+  "size": 5701494,
+  "md5": "52a63a5562573c2f49f287c525041923",
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/abandoned_parking.jpg"
+ }
+}

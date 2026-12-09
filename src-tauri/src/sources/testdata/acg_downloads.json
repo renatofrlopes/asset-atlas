@@ -1,0 +1,84 @@
+{
+ "totalResults": 3,
+ "nextPageHttp": null,
+ "assets": [
+  {
+   "id": "Bricks076C",
+   "type": "material",
+   "downloads": [
+    {
+     "attributes": "1K-JPG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Bricks076C_1K-JPG.zip",
+     "size": 9041171
+    },
+    {
+     "attributes": "2K-JPG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Bricks076C_2K-JPG.zip",
+     "size": 30504743
+    },
+    {
+     "attributes": "1K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Bricks076C_1K-PNG.zip",
+     "size": 18104455
+    },
+    {
+     "attributes": "2K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Bricks076C_2K-PNG.zip",
+     "size": 66934265
+    }
+   ]
+  },
+  {
+   "id": "Chair001",
+   "type": "3d-model",
+   "downloads": [
+    {
+     "attributes": "LQ-1K-JPG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Chair001_LQ-1K-JPG.zip",
+     "size": 1000
+    },
+    {
+     "attributes": "LQ-2K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Chair001_LQ-2K-PNG.zip",
+     "size": 1001
+    },
+    {
+     "attributes": "SQ-2K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Chair001_SQ-2K-PNG.zip",
+     "size": 1002
+    },
+    {
+     "attributes": "HQ-2K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Chair001_HQ-2K-PNG.zip",
+     "size": 1003
+    },
+    {
+     "attributes": "SQ-4K-PNG",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Chair001_SQ-4K-PNG.zip",
+     "size": 1004
+    }
+   ]
+  },
+  {
+   "id": "Substance001",
+   "type": "substance",
+   "downloads": [
+    {
+     "attributes": "SBSAR",
+     "extension": "zip",
+     "url": "https://ambientcg.com/get?file=Substance001_SBSAR.zip",
+     "size": 1000
+    }
+   ]
+  }
+ ]
+}
