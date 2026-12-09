@@ -9,6 +9,7 @@ pub mod library;
 pub mod manifest;
 pub mod platform;
 pub mod projects;
+pub mod search;
 pub mod sizes;
 pub mod sources;
 pub mod state;
