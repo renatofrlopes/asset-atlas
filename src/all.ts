@@ -1,0 +1,254 @@
+// The All tab: one search across the Fab library and the free libraries. Matching and ranking happen in
+// Rust (search_all); this draws the hits with each source's own row.
+import { api, type Hit, type LibraryItem, type LibraryKey } from "./api";
+import {
+  ensureFreeLoaded,
+  freeCount,
+  freeDone,
+  freeItem,
+  freeLoadError,
+  freeRow,
+  setFreeObserver,
+} from "./free";
+
+export interface AllCtx {
+  /** The Fab items the app holds, or null if none were loaded yet. */
+  fabItems(): LibraryItem[] | null;
+  setFabItems(items: LibraryItem[]): void;
+  fabRow(item: LibraryItem): HTMLTableRowElement;
+  signedIn(): boolean;
+  toast(m: string): void;
+}
+
+type Source = "fab" | LibraryKey;
+type Have = "all" | "downloaded" | "missing";
+const PAGE = 200;
+const FREE: LibraryKey[] = ["polyhaven", "ambientcg"];
+const SOURCE_LABEL: Record<Source, string> = { fab: "Fab", polyhaven: "Poly Haven", ambientcg: "ambientCG" };
+
+// Kept across tab switches for the session.
+const st = {
+  query: "",
+  sources: new Set<Source>(["fab", "polyhaven", "ambientcg"]),
+  have: "all" as Have,
+  fabLimit: PAGE,
+  freeLimit: PAGE,
+  hits: [] as Hit[],
+  /** No cached Fab library on disk (never signed in on this computer, or the cache was removed). */
+  noFabCache: false,
+};
+let ctx: AllCtx | null = null;
+let tableHost: HTMLElement | null = null;
+let countLabel: HTMLElement | null = null;
+let searchSeq = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {},
+  ...children: (Node | string | null | false)[]
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  for (const c of children) if (c !== null && c !== false) e.append(c);
+  return e;
+}
+
+export function renderAllTab(host: HTMLElement, c: AllCtx): void {
+  ctx = c;
+  setFreeObserver({ redraw: redrawAllTab, toast: c.toast });
+  draw(host);
+  if (c.fabItems() === null) {
+    void api
+      .getCachedLibrary()
+      .then((items) => {
+        st.noFabCache = items === null;
+        if (items) c.setFabItems(items);
+      })
+      .catch(() => (st.noFabCache = true))
+      .finally(redrawAllTab);
+  }
+  for (const lib of FREE) ensureFreeLoaded(lib);
+  void runSearch();
+}
+
+/** Another tab took the view. */
+export function hideAllTab(): void {
+  ctx = null;
+  tableHost = null;
+  countLabel = null;
+  setFreeObserver(null);
+}
+
+/** Something the results show changed (a download, a catalog load): search again and redraw. */
+export function redrawAllTab(): void {
+  if (ctx) void runSearch();
+}
+
+async function runSearch() {
+  const seq = ++searchSeq;
+  let hits: Hit[] = [];
+  if (st.query.trim()) {
+    try {
+      hits = await api.searchAll(st.query, [...st.sources]);
+    } catch (e) {
+      ctx?.toast(`Search failed: ${e}`);
+    }
+  }
+  if (seq !== searchSeq) return; // a newer search is on its way
+  st.hits = hits;
+  drawResults();
+}
+
+function draw(host: HTMLElement) {
+  const search = el("input", {
+    type: "search",
+    placeholder: "Search everything…",
+    value: st.query,
+    className: "search",
+  });
+  let t: number | undefined;
+  search.oninput = () => {
+    clearTimeout(t);
+    t = window.setTimeout(() => {
+      st.query = search.value;
+      st.fabLimit = PAGE;
+      st.freeLimit = PAGE;
+      void runSearch();
+    }, 150);
+  };
+  const chips = (["fab", "polyhaven", "ambientcg"] as Source[]).map((src) => {
+    const on = st.sources.has(src);
+    return el("button", {
+      className: `chip ${on ? "on" : ""}`,
+      textContent: SOURCE_LABEL[src],
+      title: on ? `Leave out ${SOURCE_LABEL[src]}` : `Include ${SOURCE_LABEL[src]}`,
+      onclick: () => {
+        if (on) st.sources.delete(src);
+        else st.sources.add(src);
+        draw(host);
+        void runSearch();
+      },
+    });
+  });
+  const haveSel = el("select", {});
+  for (const [v, label] of [
+    ["all", "All"],
+    ["downloaded", "Downloaded"],
+    ["missing", "Missing"],
+  ] as [Have, string][])
+    haveSel.append(el("option", { value: v, textContent: label, selected: st.have === v }));
+  haveSel.onchange = () => {
+    st.have = haveSel.value as Have;
+    drawResults();
+  };
+  countLabel = el("span", { className: "count" });
+  tableHost = el("div", { className: "table-host" });
+  host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, haveSel, countLabel), tableHost);
+  drawResults();
+  search.focus();
+}
+
+function fabHave(i: LibraryItem): boolean {
+  return i.downloaded.length > 0;
+}
+
+function keep(done: boolean): boolean {
+  return st.have === "all" || (st.have === "downloaded") === done;
+}
+
+function drawResults() {
+  if (!ctx || !tableHost || !countLabel) return;
+  const fabItems = ctx.fabItems() ?? [];
+  const byId = new Map(fabItems.map((i) => [i.assetId, i]));
+  const fab: LibraryItem[] = [];
+  const free: { lib: LibraryKey; id: string }[] = [];
+  for (const h of st.hits) {
+    if (h.source === "fab") {
+      const item = byId.get(h.id);
+      // A hit the view has no item for yet (its list is still loading) is left out, not drawn broken.
+      if (item && keep(fabHave(item))) fab.push(item);
+    } else if (freeItem(h.source, h.id) && keep(freeDone(h.source, h.id))) {
+      free.push({ lib: h.source, id: h.id });
+    }
+  }
+
+  const notes: HTMLElement[] = [];
+  if (st.sources.has("fab") && st.noFabCache && !ctx.signedIn())
+    notes.push(el("p", { className: "muted group-note", textContent: "Sign in on the Fab tab to include your library" }));
+  for (const lib of FREE)
+    if (st.sources.has(lib) && freeLoadError(lib))
+      notes.push(el("p", { className: "muted group-note", textContent: `Couldn't load ${SOURCE_LABEL[lib]}` }));
+
+  if (!st.query.trim()) {
+    const n = fabItems.length + FREE.reduce((sum, lib) => sum + freeCount(lib), 0);
+    countLabel.textContent = "";
+    tableHost.replaceChildren(
+      ...notes,
+      el("p", {
+        className: "empty",
+        textContent: `Search ${n.toLocaleString()} assets from Fab, Poly Haven and ambientCG`,
+      }),
+    );
+    return;
+  }
+
+  const total = fab.length + free.length;
+  countLabel.textContent = `${total} result${total === 1 ? "" : "s"}`;
+  const parts: Node[] = [...notes];
+  if (fab.length) {
+    parts.push(el("h3", { className: "group-head", textContent: `Your Fab library (${fab.length})` }));
+    const head = el(
+      "tr",
+      {},
+      el("th", { textContent: "✔", title: "Downloaded" }),
+      el("th", {}),
+      el("th", { textContent: "Title" }),
+      el("th", { textContent: "Size", className: "num" }),
+      el("th", { textContent: "UE" }),
+      el("th", {}),
+    );
+    const body = el("tbody");
+    for (const item of fab.slice(0, st.fabLimit)) body.append(ctx.fabRow(item));
+    parts.push(el("table", {}, el("thead", {}, head), body));
+    if (fab.length > st.fabLimit)
+      parts.push(
+        el("button", {
+          className: "more",
+          textContent: `Show more (${fab.length - st.fabLimit} remaining)`,
+          onclick: () => {
+            st.fabLimit += PAGE;
+            drawResults();
+          },
+        }),
+      );
+  }
+  if (free.length) {
+    parts.push(el("h3", { className: "group-head", textContent: `Free libraries (${free.length})` }));
+    const head = el(
+      "tr",
+      {},
+      el("th", { textContent: "✔", title: "Downloaded" }),
+      el("th", {}),
+      el("th", { textContent: "Title" }),
+      el("th", { textContent: "Type" }),
+      el("th", { textContent: "License" }),
+      el("th", {}),
+    );
+    const body = el("tbody");
+    for (const f of free.slice(0, st.freeLimit)) body.append(freeRow(f.lib, freeItem(f.lib, f.id)!));
+    parts.push(el("table", {}, el("thead", {}, head), body));
+    if (free.length > st.freeLimit)
+      parts.push(
+        el("button", {
+          className: "more",
+          textContent: `Show more (${free.length - st.freeLimit} remaining)`,
+          onclick: () => {
+            st.freeLimit += PAGE;
+            drawResults();
+          },
+        }),
+      );
+  }
+  if (!total) parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
+  tableHost.replaceChildren(...parts);
+}

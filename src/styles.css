@@ -172,3 +172,7 @@ td.title a:hover { color: var(--accent-hi); text-decoration: underline; }
 .lic.warn { color: var(--warn); border-color: var(--warn); }
 .credit { color: var(--muted); }
 .credit a { color: var(--accent-hi); }
+
+/* All tab: one heading per source group */
+.group-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 14px 16px 4px; }
+.group-note { margin: 10px 16px 0; }

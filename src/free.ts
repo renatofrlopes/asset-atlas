@@ -27,6 +27,8 @@ interface LibState {
   items: CatalogItem[];
   /** Lowercased title, id, tags and categories, for search. */
   hay: Map<string, string>;
+  /** Items by id, for the All tab. */
+  byId: Map<string, CatalogItem>;
   fetchedAt: number;
   note: string | null;
   error: string | null;
@@ -47,6 +49,10 @@ const shared = { folder: undefined as string | null | undefined, size: "2K" };
 let current: { lib: LibraryKey; host: HTMLElement; toast: (m: string) => void } | null = null;
 let tableHost: HTMLElement | null = null;
 let countLabel: HTMLElement | null = null;
+/** The All tab, when it's on screen: told when a library's items or states change. */
+let outside: { redraw: () => void; toast: (m: string) => void } | null = null;
+
+const LIB_NAME: Record<LibraryKey, string> = { polyhaven: "Poly Haven", ambientcg: "ambientCG" };
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -65,6 +71,7 @@ function libState(lib: LibraryKey): LibState {
     s = {
       items: [],
       hay: new Map(),
+      byId: new Map(),
       fetchedAt: 0,
       note: null,
       error: null,
@@ -85,19 +92,53 @@ function libState(lib: LibraryKey): LibState {
 
 const isShown = (lib: LibraryKey) => current?.lib === lib;
 
+/** A library's items or states changed: redraw whichever view shows it. */
+function changed(lib: LibraryKey, whole = false) {
+  if (isShown(lib)) (whole ? draw : drawTable)();
+  outside?.redraw();
+}
+
+function loadShared(then: () => void) {
+  if (shared.folder !== undefined) return;
+  void Promise.all([api.getFreeLibrary(), api.getFreeSize()]).then(([folder, size]) => {
+    shared.folder = folder;
+    shared.size = size;
+    then();
+  });
+}
+
 export function renderFreeTab(lib: LibraryKey, host: HTMLElement, toast: (m: string) => void): void {
   current = { lib, host, toast };
   const s = libState(lib);
   draw();
-  if (shared.folder === undefined) {
-    void Promise.all([api.getFreeLibrary(), api.getFreeSize()]).then(([folder, size]) => {
-      shared.folder = folder;
-      shared.size = size;
-      if (isShown(lib)) draw();
-    });
-  }
+  loadShared(() => isShown(lib) && draw());
   if (!s.loaded && !s.loading) void load(lib, false);
   else void loadStates(lib);
+}
+
+/** The All tab registers while it's shown (null when it's hidden). */
+export function setFreeObserver(o: { redraw: () => void; toast: (m: string) => void } | null): void {
+  outside = o;
+}
+
+/** Loads a library's catalog and states for the All tab, as its own tab would. */
+export function ensureFreeLoaded(lib: LibraryKey): void {
+  const s = libState(lib);
+  loadShared(() => outside?.redraw());
+  if (!s.loaded && !s.loading) void load(lib, false);
+  else void loadStates(lib);
+}
+
+export const freeItem = (lib: LibraryKey, id: string): CatalogItem | undefined => libState(lib).byId.get(id);
+export const freeLoadError = (lib: LibraryKey): string | null => libState(lib).error;
+export const freeLoaded = (lib: LibraryKey): boolean => libState(lib).loaded;
+export const freeCount = (lib: LibraryKey): number => libState(lib).items.length;
+export const freeDone = (lib: LibraryKey, id: string): boolean =>
+  (libState(lib).states[id]?.complete.length ?? 0) > 0;
+
+/** A row for the All tab: the library's own row, with the library named in its subtitle. */
+export function freeRow(lib: LibraryKey, item: CatalogItem): HTMLTableRowElement {
+  return row(lib, libState(lib), item, true);
 }
 
 /** Another tab (Fab) took the view: late catalog loads must not draw over it. */
@@ -109,8 +150,9 @@ export function hideFreeTab(): void {
 
 /** A free-library download ended: re-read what's on disk for the tab on screen. */
 export function onFreeJobEnded(): void {
-  // Other tabs re-read their states when they're shown again.
-  if (current) void loadStates(current.lib);
+  // Other tabs re-read their states when they're shown again; the All tab shows both libraries.
+  if (outside) for (const lib of libs.keys()) void loadStates(lib);
+  else if (current) void loadStates(current.lib);
 }
 
 /** Loads the catalog. `quiet` refreshes in the background, keeping the list on screen meanwhile. */
@@ -119,13 +161,14 @@ async function load(lib: LibraryKey, refresh: boolean, quiet = false) {
   if (!quiet) {
     s.loading = true;
     s.error = null;
-    if (isShown(lib)) draw();
+    changed(lib, true);
   }
   let stale = false;
   try {
     const v = await api.getCatalog(lib, refresh);
     stale = v.stale;
     s.items = v.items.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
+    s.byId = new Map(v.items.map((i) => [i.id, i]));
     s.hay = new Map(
       v.items.map((i) => [i.id, [i.title, i.id, ...i.tags, ...i.categories].join(" ").toLowerCase()]),
     );
@@ -139,7 +182,7 @@ async function load(lib: LibraryKey, refresh: boolean, quiet = false) {
     s.loading = false;
   }
   await loadStates(lib, false);
-  if (isShown(lib)) draw();
+  changed(lib, true);
   if (stale) void load(lib, true, true);
 }
 
@@ -151,7 +194,7 @@ async function loadStates(lib: LibraryKey, redraw = true) {
     // the folder may be unreachable (unplugged drive): show no ✔ rather than an error
     s.states = {};
   }
-  if (redraw && isShown(lib)) drawTable();
+  if (redraw) changed(lib);
 }
 
 async function chooseFolder(): Promise<boolean> {
@@ -163,14 +206,15 @@ async function chooseFolder(): Promise<boolean> {
     await loadStates(current.lib, false);
     draw();
   }
+  if (outside) for (const lib of libs.keys()) await loadStates(lib);
   return true;
 }
 
 async function download(lib: LibraryKey, item: CatalogItem, retried = false): Promise<void> {
   const s = libState(lib);
-  const toast = current?.toast ?? (() => {});
+  const toast = current?.toast ?? outside?.toast ?? (() => {});
   s.starting.add(item.id);
-  if (isShown(lib)) drawTable();
+  changed(lib);
   try {
     const r = await api.startFreeDownload(lib, item.id, shared.size);
     if (r === "noFolder" && !retried) {
@@ -186,7 +230,7 @@ async function download(lib: LibraryKey, item: CatalogItem, retried = false): Pr
     toast(`Could not download ${item.title}: ${e}`);
   } finally {
     s.starting.delete(item.id);
-    if (isShown(lib)) drawTable();
+    changed(lib);
   }
 }
 
@@ -399,7 +443,7 @@ function drawTable() {
   tableHost.scrollTop = keepScroll;
 }
 
-function row(lib: LibraryKey, s: LibState, i: CatalogItem): HTMLTableRowElement {
+function row(lib: LibraryKey, s: LibState, i: CatalogItem, inAll = false): HTMLTableRowElement {
   const st = s.states[i.id];
   const done = st?.complete ?? [];
   const partial = st?.incomplete ?? [];
@@ -411,7 +455,8 @@ function row(lib: LibraryKey, s: LibState, i: CatalogItem): HTMLTableRowElement 
   const thumb = i.thumbnail
     ? el("img", { src: i.thumbnail, loading: "lazy", className: "thumb", alt: "" })
     : el("div", { className: "thumb" });
-  const words = (i.categories.length ? i.categories : i.tags).slice(0, 3).join(", ");
+  const tags = (i.categories.length ? i.categories : i.tags).slice(0, 3).join(", ");
+  const words = inAll ? [LIB_NAME[lib], tags].filter(Boolean).join(" · ") : tags;
   const title = el(
     "td",
     { className: "title" },

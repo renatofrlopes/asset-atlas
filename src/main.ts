@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
 import { hideFreeTab, onFreeJobEnded, renderFreeTab } from "./free";
+import { hideAllTab, redrawAllTab, renderAllTab, type AllCtx } from "./all";
 import {
   api,
   events,
@@ -105,8 +106,9 @@ const app = document.getElementById("app")!;
 
 // ───────────── shell: tab bar, the active tab's view, and the queue (always visible) ─────────────
 
-type Tab = "fab" | LibraryKey;
+type Tab = "all" | "fab" | LibraryKey;
 const TABS: { id: Tab; label: string }[] = [
+  { id: "all", label: "All" },
   { id: "fab", label: "Fab" },
   { id: "polyhaven", label: "Poly Haven" },
   { id: "ambientcg", label: "ambientCG" },
@@ -136,11 +138,29 @@ function showTab(t: Tab) {
   currentTab = t;
   if (changed) void api.setLastTab(t).catch(() => {});
   renderTabs();
-  if (t === "fab") {
-    hideFreeTab();
-    render();
-  } else renderFreeTab(t, view, toast);
+  showView();
 }
+
+/** Draws the current tab's view, telling the others they're hidden. */
+function showView() {
+  const t = currentTab;
+  if (t !== "all") hideAllTab();
+  if (t === "fab" || t === "all") hideFreeTab();
+  if (t === "fab") render();
+  else if (t === "all") renderAllTab(view, allCtx);
+  else renderFreeTab(t, view, toast);
+}
+
+const allCtx: AllCtx = {
+  // An empty list means "not loaded yet": the All tab then reads the cached library itself.
+  fabItems: () => (state.items.length ? state.items : null),
+  setFabItems: (items) => {
+    if (!state.items.length) state.items = items;
+  },
+  fabRow: (item) => row(item, { inAll: true }),
+  signedIn: () => state.user !== null,
+  toast: (m) => toast(m),
+};
 
 // ───────────── helpers ─────────────
 
@@ -502,7 +522,10 @@ let selButton: HTMLButtonElement;
 let addSelButton: HTMLButtonElement;
 
 function render() {
-  if (currentTab !== "fab") return;
+  if (currentTab !== "fab") {
+    if (currentTab === "all") redrawAllTab();
+    return;
+  }
   if (!state.user) return renderLogin();
   const search = el("input", {
     type: "search",
@@ -587,6 +610,7 @@ function render() {
 }
 
 function renderTable() {
+  if (currentTab === "all") return redrawAllTab();
   if (!tableHost || currentTab !== "fab") return;
   sizeObserver.disconnect();
   const items = visibleItems();
@@ -641,7 +665,9 @@ function renderTable() {
   tableHost.replaceChildren(table, ...(more ? [more] : []));
 }
 
-function row(item: LibraryItem): HTMLTableRowElement {
+/** A Fab row. `inAll`: for the All tab (no checkbox, categories shown, sign-in needed to act). */
+function row(item: LibraryItem, opts: { inAll?: boolean } = {}): HTMLTableRowElement {
+  const inAll = opts.inAll ?? false;
   const box = el("input", { type: "checkbox", checked: state.selected.has(item.assetId) });
   box.onchange = () => {
     box.checked ? state.selected.add(item.assetId) : state.selected.delete(item.assetId);
@@ -671,7 +697,9 @@ function row(item: LibraryItem): HTMLTableRowElement {
   const job = [...state.jobs.values()].find((j) => j.assetId === item.assetId && isActive(j));
   const verifying = state.verifying.get(item.assetId);
   let actions: Node;
-  if (isActive(job)) {
+  if (inAll && !state.user) {
+    actions = el("span", { className: "muted", textContent: "Sign in to download" });
+  } else if (isActive(job)) {
     actions = el("span", {
       className: "muted",
       textContent: job!.kind === "copy" ? `Adding to ${job!.target}` : "In queue",
@@ -702,7 +730,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
   return el(
     "tr",
     { className: item.downloaded.length ? "have" : "" },
-    el("td", {}, box),
+    inAll ? null : el("td", {}, box),
     el("td", {
       className: item.downloaded.length ? "check" : "check partial",
       textContent: item.downloaded.length ? "✔" : item.incomplete.length ? "◐" : "",
@@ -714,7 +742,16 @@ function row(item: LibraryItem): HTMLTableRowElement {
         .join("\n"),
     }),
     el("td", {}, thumb),
-    el("td", { className: "title", textContent: item.title }),
+    inAll
+      ? el(
+          "td",
+          { className: "title" },
+          item.title,
+          item.categories.length
+            ? el("div", { className: "muted small", textContent: ["Fab", ...item.categories.slice(0, 3)].join(" · ") })
+            : el("div", { className: "muted small", textContent: "Fab" }),
+        )
+      : el("td", { className: "title", textContent: item.title }),
     sizeCell,
     el("td", {}, select),
     el("td", {}, actions),
@@ -909,7 +946,7 @@ async function boot() {
   currentTab = TABS.some((t) => t.id === last) ? (last as Tab) : "fab";
   app.replaceChildren(tabBar, view, queueHost);
   renderTabs();
-  if (currentTab !== "fab") renderFreeTab(currentTab, view, toast);
+  if (currentTab !== "fab") showView();
   else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
   try {
     state.user = await api.authStatus();

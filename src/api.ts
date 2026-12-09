@@ -6,11 +6,20 @@ export interface AssetVersion {
   engineVersions: string[];
 }
 
+/** One combined-search result; `tier` 1 matched title/categories/tags, 2 only a Fab description. */
+export interface Hit {
+  source: "fab" | LibraryKey;
+  id: string;
+  tier: number;
+}
+
 export interface LibraryItem {
   assetId: string;
   namespace: string;
   title: string;
   thumbnail: string | null;
+  /** Category names, e.g. "Medieval". */
+  categories: string[];
   versions: AssetVersion[];
   downloaded: string[];
   incomplete: string[];
@@ -140,6 +149,10 @@ export const api = {
   submitAuthCode: (code: string) => invoke<string>("submit_auth_code", { code }),
   logout: () => invoke<void>("logout"),
   getLibrary: (refresh: boolean) => invoke<LibraryItem[]>("get_library", { refresh }),
+  /** The cached library, without touching the Epic session (null when there's no cache). */
+  getCachedLibrary: () => invoke<LibraryItem[] | null>("get_cached_library"),
+  /** Ordered hits for the All tab: Fab first, then the free libraries. */
+  searchAll: (query: string, sources: string[]) => invoke<Hit[]>("search_all", { query, sources }),
   getVault: () => invoke<string | null>("get_vault"),
   setVault: (path: string) => invoke<void>("set_vault", { path }),
   verifyAsset: (assetId: string, engineVersion: string) =>
