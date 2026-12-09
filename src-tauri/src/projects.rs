@@ -40,11 +40,13 @@ pub fn uproject_version(json: &str) -> Option<String> {
     (digits(maj) && digits(min)).then(|| ver.to_string())
 }
 
-/// Identity of a project path for de-duplication: Windows paths ignore case and slash style.
+/// Identity of a project path for de-duplication: Windows paths ignore case and slash style,
+/// macOS paths ignore case (its default disk format does), Linux paths are compared exactly.
 fn key(p: &Path, os: Os) -> String {
     match os {
         Os::Windows => p.display().to_string().replace('/', "\\").to_lowercase(),
-        _ => p.display().to_string(),
+        Os::Mac => p.display().to_string().to_lowercase(),
+        Os::Linux => p.display().to_string(),
     }
 }
 
@@ -100,24 +102,30 @@ pub fn discover(roots: &EpicRoots, extra: &[PathBuf]) -> Vec<UeProject> {
             }
         }
     }
-    let mut detected: Vec<UeProject> = recent
-        .into_values()
-        .filter_map(|(path, time)| project_at(&path, (!time.is_empty()).then_some(time)))
-        .collect();
+    // Merge by the resolved on-disk path: the same project can be spelled differently
+    // (short names, `..`, symlinked folders, other case on macOS), keeping the newest time.
+    let mut by_disk: HashMap<String, UeProject> = HashMap::new();
+    for (path, time) in recent.into_values() {
+        let Some(p) = project_at(&path, (!time.is_empty()).then_some(time)) else {
+            continue;
+        };
+        let k = key(Path::new(&p.path), roots.os);
+        match by_disk.get(&k) {
+            Some(old) if old.last_opened >= p.last_opened => {}
+            _ => {
+                by_disk.insert(k, p);
+            }
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = by_disk.keys().cloned().collect();
+    let mut detected: Vec<UeProject> = by_disk.into_values().collect();
     detected.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
-    let seen: std::collections::HashSet<String> = detected
-        .iter()
-        .map(|p| key(Path::new(&p.path), roots.os))
-        .collect();
-    // Compare by the resolved on-disk path: the same project can be spelled differently
-    // (short names, `..`, symlinked folders).
     let mut extras: Vec<UeProject> = extra
         .iter()
         .filter_map(|p| project_at(p, None))
-        .filter(|p| !seen.contains(&key(Path::new(&p.path), roots.os)))
+        .filter(|p| seen.insert(key(Path::new(&p.path), roots.os)))
         .collect();
     extras.sort_by_key(|p| p.name.to_lowercase());
-    extras.dedup_by_key(|p| key(Path::new(&p.path), roots.os));
     detected.extend(extras);
     detected
 }
@@ -281,17 +289,18 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
     }
 
     #[test]
-    fn project_key_is_case_sensitive_except_on_windows() {
+    fn project_key_is_case_sensitive_only_on_linux() {
         let (a, b) = (
             Path::new("/p/Game/Game.uproject"),
             Path::new("/p/game/game.uproject"),
         );
         assert_eq!(key(a, Os::Windows), key(b, Os::Windows));
         assert_ne!(key(a, Os::Linux), key(b, Os::Linux));
-        assert_ne!(key(a, Os::Mac), key(b, Os::Mac));
+        // macOS disks ignore case by default
+        assert_eq!(key(a, Os::Mac), key(b, Os::Mac));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn discover_keeps_case_distinct_projects_on_linux() {
         let d = tempfile::tempdir().unwrap();
@@ -331,5 +340,35 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
             .join("Alpha")
             .join("Alpha.uproject");
         assert_eq!(discover(&roots, &[other]).len(), 1);
+    }
+
+    #[test]
+    fn recent_project_spelled_two_ways_is_listed_once_with_newest_time() {
+        let d = tempfile::tempdir().unwrap();
+        let proj = make_project(d.path(), "Alpha/Alpha.uproject", "5.8");
+        let other = d
+            .path()
+            .join("Alpha")
+            .join("..")
+            .join("Alpha")
+            .join("Alpha.uproject");
+        let roots = EpicRoots::for_os(
+            Os::current(),
+            &d.path().join("home"),
+            Some(&d.path().join("la")),
+        )
+        .unwrap();
+        write_editor_ini(
+            &roots.settings,
+            roots.editor_cfg,
+            "5.8",
+            &[
+                (&proj, "2026.01.01-10.00.00"),
+                (&other, "2026.12.01-10.00.00"),
+            ],
+        );
+        let list = discover(&roots, &[]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].last_opened.as_deref(), Some("2026.12.01-10.00.00"));
     }
 }
