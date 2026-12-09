@@ -1,4 +1,7 @@
 //! Free asset libraries: shared catalog types, licenses and size handling.
+pub mod ambientcg;
+pub mod polyhaven;
+
 use serde::{Deserialize, Serialize};
 
 /// A free asset library the app can browse and download from.
