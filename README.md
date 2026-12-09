@@ -17,6 +17,13 @@ Fab tab, with some additions:
 
 </details>
 
+<details>
+<summary>Free libraries: the Poly Haven tab</summary>
+
+![The Poly Haven tab listing free CC0 HDRIs with type, license and Download buttons](docs/screenshot-polyhaven.png)
+
+</details>
+
 - **List and search** every title in your Fab library. Filter by Downloaded, Incomplete or Missing.
 - **See what's already in your VaultCache.** ✔ means downloaded and ◐ means a download was interrupted. The app
   reads the VaultCache location from the Epic Games Launcher (new and classic), or you can pick a folder yourself.
