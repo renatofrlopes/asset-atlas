@@ -6,6 +6,7 @@ pub mod manifest;
 pub mod index;
 pub mod state;
 pub mod vault;
+pub mod verify;
 
 pub fn run() {
     tauri::Builder::default()
@@ -19,6 +20,7 @@ pub fn run() {
             library::get_library,
             library::get_vault,
             library::set_vault,
+            verify::verify_asset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
