@@ -36,6 +36,11 @@ fn subdirs(p: &Path) -> impl Iterator<Item = (String, PathBuf)> {
 }
 
 /// Which sizes of which assets are downloaded (or half-downloaded) in the library folder.
+/// True when a size folder finished downloading (its DONE marker exists).
+pub fn is_complete(dir: &Path) -> bool {
+    dir.join(DONE).is_file()
+}
+
 pub fn scan(root: &Path, lib: LibraryId) -> HashMap<String, AssetState> {
     let mut out = HashMap::new();
     for (id, asset_dir) in subdirs(&root.join(lib.folder())) {
@@ -186,5 +191,13 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.join(DONE)).unwrap()).unwrap();
         assert_eq!(meta["size"], "2K");
         assert_eq!(meta["files"][0], "a.png");
+    }
+
+    #[test]
+    fn is_complete_needs_the_done_marker() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!is_complete(d.path()));
+        std::fs::write(d.path().join(DONE), "{}").unwrap();
+        assert!(is_complete(d.path()));
     }
 }
