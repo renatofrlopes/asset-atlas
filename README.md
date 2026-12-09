@@ -42,6 +42,10 @@ Fab tab, with some additions:
   to a library folder you pick, at the size you choose (1K–8K; the largest available size below it if
   needed), as PNG maps with DirectX normals, FBX models or `.hdr` HDRIs. Each download gets a
   `LICENSE.txt` with a ready-to-paste credit line, and resumes if interrupted.
+- **Search everything at once (All tab).** One search across your Fab library, Poly Haven and ambientCG,
+  matching titles, categories and tags (and Fab descriptions, ranked lower). Your Fab assets come first,
+  then the free ones, each with its usual Download and Add to project buttons. Works from the saved
+  library while signed out.
 - **Automatic updates.** At startup the app checks GitHub for a newer version and offers to install it
   (from v0.2.1 on; the Linux `.deb` updates through your package manager instead).
 
@@ -84,6 +88,7 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 3. Search, tick titles, then click **Download selected** or **Add selected to project**.
 4. For free assets, open the **Poly Haven** or **ambientCG** tab and click **Download** on a row. The first
    download asks for a library folder.
+5. To find assets for a theme across every source, open the **All** tab and type, e.g. "medieval".
 
 ## Where things are stored
 
@@ -140,6 +145,7 @@ src-tauri/src/
   platform.rs        where Epic/Unreal keep their files on each OS
   projects.rs        Unreal project discovery
   copy.rs, add.rs    "Add to project"
+  search.rs          combined search (All tab): matching and ranking
   sources/           free libraries: Poly Haven and ambientCG catalogs, downloads, library folder
 docs/superpowers/    design specs and implementation plans
 ```
