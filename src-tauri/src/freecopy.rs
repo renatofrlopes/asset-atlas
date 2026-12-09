@@ -1,8 +1,12 @@
 //! "Add to project" for free assets: where they go in an Unreal, Unity or Godot project, which
 //! files are copied, and which normal maps are converted on the way.
+use crate::copy::{ConflictPolicy, copy_one_with};
+use crate::error::AppError;
+use crate::normals::FlipError;
 use crate::projects::{Engine, UeProject};
 use crate::sources::{LibraryId, folder};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use tokio_util::sync::CancellationToken;
 
 /// Where an asset goes inside a project; each engine imports files placed there.
 pub fn dest_dir(p: &UeProject, lib: LibraryId, id: &str) -> PathBuf {
@@ -150,6 +154,291 @@ pub fn choose_size(state: Option<&folder::AssetState>, resolved: &str) -> Option
             .or_else(|| done.first().cloned()),
         None => done.first().cloned(),
     }
+}
+
+/// What adding an asset to a project will do. `actions` excludes files already up to date.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FreeCopyPlan {
+    pub actions: Vec<Action>,
+    /// Destination paths that exist with different content.
+    pub conflicts: Vec<String>,
+    pub identical: usize,
+    pub total_bytes: u64,
+}
+
+/// Compares the size folder `src` with the project folder `dst` for engine `e`.
+/// A plain file is up to date when size and SHA-1 match; a converted normal map when it is
+/// non-empty and not older than its source.
+pub fn plan_free_copy(src: &Path, dst: &Path, e: Engine) -> std::io::Result<FreeCopyPlan> {
+    use crate::verify::sha1_file;
+    let mut found = Vec::new();
+    crate::copy::walk(src, src, &mut found)?;
+    found.sort();
+    let sizes: std::collections::HashMap<String, u64> = found.iter().cloned().collect();
+    let files: Vec<String> = found.into_iter().map(|(r, _)| r).collect();
+    let mut plan = FreeCopyPlan::default();
+    for a in plan_actions(&files, e) {
+        let (s, d) = (src.join(&a.src), dst.join(&a.dst));
+        let size = sizes.get(&a.src).copied().unwrap_or(0);
+        if let Ok(m) = std::fs::metadata(&d) {
+            let same = if a.flip {
+                m.len() > 0 && m.modified()? >= std::fs::metadata(&s)?.modified()?
+            } else {
+                m.len() == size && sha1_file(&d)? == sha1_file(&s)?
+            };
+            if same {
+                plan.identical += 1;
+                continue;
+            }
+            plan.conflicts.push(a.dst.clone());
+        }
+        plan.total_bytes += size;
+        plan.actions.push(a);
+    }
+    Ok(plan)
+}
+
+/// Carries out `plan`: plain files are block-copied, normal maps flipped. A normal map that
+/// can't be converted is copied unchanged under its own name. Returns (copied, unconverted).
+pub async fn copy_actions(
+    src: &Path,
+    dst: &Path,
+    plan: &FreeCopyPlan,
+    policy: ConflictPolicy,
+    tok: &CancellationToken,
+    on_bytes: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(usize, usize), AppError> {
+    let (mut copied, mut unconverted) = (0, 0);
+    for a in &plan.actions {
+        if tok.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if policy == ConflictPolicy::Skip && plan.conflicts.contains(&a.dst) {
+            continue;
+        }
+        let (s, d) = (src.join(&a.src), dst.join(&a.dst));
+        if a.flip {
+            if let Some(parent) = d.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            let (fs, fd) = (s.clone(), d.clone());
+            let res = tokio::task::spawn_blocking(move || crate::normals::flip_green(&fs, &fd))
+                .await
+                .map_err(|e| AppError::Other(e.to_string()))?;
+            match res {
+                Ok(()) => on_bytes(tokio::fs::metadata(&s).await?.len()),
+                Err(FlipError::Io(e)) => return Err(e.into()),
+                Err(_) => {
+                    unconverted += 1;
+                    copy_one_with(&s, &dst.join(&a.src), tok, on_bytes).await?;
+                }
+            }
+        } else {
+            copy_one_with(&s, &d, tok, on_bytes).await?;
+        }
+        copied += 1;
+    }
+    Ok((copied, unconverted))
+}
+
+fn engine_name(e: Engine) -> &'static str {
+    match e {
+        Engine::Unreal => "Unreal",
+        Engine::Unity => "Unity",
+        Engine::Godot => "Godot",
+    }
+}
+
+/// The note shown when an asset has been added to project `name`.
+pub fn done_message(name: &str, e: Engine, unconverted: usize) -> String {
+    let mut m = match e {
+        Engine::Unreal => format!(
+            "Added to {name}. Unreal will offer to import it: now if it's open, otherwise at its next start."
+        ),
+        Engine::Unity | Engine::Godot => {
+            format!("Added to {name}. It's imported when you switch back to the editor.")
+        }
+    };
+    if unconverted > 0 {
+        m += &format!(
+            " {unconverted} normal map(s) couldn't be converted for {}.",
+            engine_name(e)
+        );
+    }
+    m
+}
+
+// ───────────────────────── Tauri commands ─────────────────────────
+
+use crate::download::{Advance, JobInfo, Tracker, emit};
+use crate::sources::{CatalogItem, catalog, commands as free};
+use crate::state::AppState;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreeAddCheck {
+    /// The size that will be copied (downloaded first when `needs_download`).
+    pub size: String,
+    pub needs_download: bool,
+    /// Files in the project that differ from the ones to be copied.
+    pub conflicts: usize,
+}
+
+/// Everything an add needs, worked out the same way by the check and the start.
+struct Prepared {
+    lib: LibraryId,
+    item: CatalogItem,
+    root: PathBuf,
+    project: UeProject,
+    /// `Some`: a downloaded size to copy. `None`: download the setting's size first.
+    have: Option<String>,
+    /// The size the setting resolves to for this asset.
+    resolved: String,
+}
+
+fn prepare(state: &AppState, lib: &str, id: &str, project_path: &str) -> Result<Prepared, String> {
+    let lib = free::parse_lib(lib)?;
+    let root = free::free_root(state).ok_or("noFolder")?;
+    let project = crate::add::project_for(project_path).map_err(|_| "Unknown project.")?;
+    let item = catalog::load(&state.data_dir, lib)
+        .and_then(|c| c.items.into_iter().find(|i| i.id == id))
+        .ok_or_else(|| format!("{id} isn't in the {} list; refresh it", lib.folder()))?;
+    let setting = state.config.lock().unwrap().free_size.clone();
+    let resolved = crate::sources::resolve_size(&item.sizes, &setting).unwrap_or(setting);
+    let have = choose_size(folder::scan(&root, lib).get(id), &resolved);
+    Ok(Prepared {
+        lib,
+        item,
+        root,
+        project,
+        have,
+        resolved,
+    })
+}
+
+fn size_folder(p: &Prepared, size: &str) -> Result<PathBuf, AppError> {
+    folder::size_dir(&p.root, p.lib, &p.item.id, size)
+}
+
+#[tauri::command]
+pub async fn check_free_add(
+    app: AppHandle,
+    lib: String,
+    id: String,
+    project_path: String,
+) -> Result<FreeAddCheck, String> {
+    let p = prepare(&app.state::<AppState>(), &lib, &id, &project_path)?;
+    let Some(size) = p.have.clone() else {
+        return Ok(FreeAddCheck {
+            size: p.resolved,
+            needs_download: true,
+            conflicts: 0,
+        });
+    };
+    let src = size_folder(&p, &size).map_err(|e| e.to_string())?;
+    let dst = dest_dir(&p.project, p.lib, &p.item.id);
+    let engine = p.project.engine;
+    let plan = tauri::async_runtime::spawn_blocking(move || plan_free_copy(&src, &dst, engine))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Couldn't compare files: {e}"))?;
+    Ok(FreeAddCheck {
+        size,
+        needs_download: false,
+        conflicts: plan.conflicts.len(),
+    })
+}
+
+/// Queues adding a free asset to a project. False when the same add is already queued.
+#[tauri::command]
+pub async fn start_free_add(
+    app: AppHandle,
+    lib: String,
+    id: String,
+    project_path: String,
+    policy: ConflictPolicy,
+) -> Result<bool, String> {
+    let p = prepare(&app.state::<AppState>(), &lib, &id, &project_path)?;
+    let key = format!("freecopy:{}:{}:{}", p.lib.key(), p.item.id, p.project.dir);
+    let info = JobInfo {
+        key: key.clone(),
+        kind: "freeCopy",
+        target: Some(p.project.name.clone()),
+        asset_id: p.item.id.clone(),
+        title: p.item.title.clone(),
+        engine_version: p.have.clone().unwrap_or_else(|| p.resolved.clone()),
+    };
+    let (h, i) = (app.clone(), info.clone());
+    let accepted = app
+        .state::<AppState>()
+        .downloads
+        .spawn(&key, move |tok| run_free_add(h, p, policy, i, tok));
+    if accepted {
+        emit(&app, &info, "queued", 0, 0, 0, None);
+    }
+    Ok(accepted)
+}
+
+async fn run_free_add(
+    app: AppHandle,
+    p: Prepared,
+    policy: ConflictPolicy,
+    info: JobInfo,
+    tok: CancellationToken,
+) {
+    match free_add(&app, &p, policy, &info, &tok).await {
+        Ok(msg) => emit(&app, &info, "done", 0, 0, 0, Some(msg)),
+        Err(AppError::Cancelled) => emit(&app, &info, "cancelled", 0, 0, 0, None),
+        Err(e) => emit(&app, &info, "failed", 0, 0, 0, Some(e.to_string())),
+    }
+}
+
+async fn free_add(
+    app: &AppHandle,
+    p: &Prepared,
+    policy: ConflictPolicy,
+    info: &JobInfo,
+    tok: &CancellationToken,
+) -> Result<String, AppError> {
+    let size = match &p.have {
+        Some(s) => s.clone(),
+        None => {
+            let setting = app
+                .state::<AppState>()
+                .config
+                .lock()
+                .unwrap()
+                .free_size
+                .clone();
+            let plan = free::plan_for(p.lib, &p.item, &setting).await?;
+            let lock = free::queue_key(p.lib, &p.item.id, &plan.resolved_size);
+            free::download_free(app, p.lib, &p.item, &plan, &p.root, info, &lock, tok).await?;
+            plan.resolved_size
+        }
+    };
+    let src = size_folder(p, &size)?;
+    let dst = dest_dir(&p.project, p.lib, &p.item.id);
+    let engine = p.project.engine;
+    emit(
+        app,
+        info,
+        "copying",
+        0,
+        0,
+        0,
+        Some("Comparing files…".into()),
+    );
+    let (s, d) = (src.clone(), dst.clone());
+    let plan = tauri::async_runtime::spawn_blocking(move || plan_free_copy(&s, &d, engine))
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))??;
+    let tracker = Tracker::new(plan.total_bytes);
+    emit(app, info, "copying", 0, plan.total_bytes, 0, None);
+    let on_bytes = |n: u64| tracker.add(app, info, "copying", Advance::Transferred(n));
+    let (_, unconverted) = copy_actions(&src, &dst, &plan, policy, tok, &on_bytes).await?;
+    Ok(done_message(&p.project.name, engine, unconverted))
 }
 
 #[cfg(test)]
@@ -356,5 +645,111 @@ mod tests {
         );
         assert_eq!(choose_size(Some(&st(&[])), "2K"), None);
         assert_eq!(choose_size(None, "2K"), None);
+    }
+
+    fn png(path: &std::path::Path, rgb: [u8; 3]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::ImageBuffer::from_pixel(2, 2, image::Rgb(rgb))
+            .save(path)
+            .unwrap();
+    }
+
+    #[test]
+    fn plan_free_copy_conflicts_and_identical() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        for (n, c) in [("same.txt", "a"), ("diff.txt", "b"), ("new.txt", "c")] {
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join(n), c).unwrap();
+        }
+        std::fs::write(src.join(crate::sources::folder::DONE), "{}").unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(dst.join("same.txt"), "a").unwrap();
+        std::fs::write(dst.join("diff.txt"), "B!").unwrap();
+        let plan = plan_free_copy(&src, &dst, Engine::Unreal).unwrap();
+        assert_eq!(plan.identical, 1);
+        assert_eq!(plan.conflicts, vec!["diff.txt".to_string()]);
+        let dsts: Vec<_> = plan.actions.iter().map(|a| a.dst.as_str()).collect();
+        assert_eq!(dsts, vec!["diff.txt", "new.txt"]);
+        assert_eq!(plan.total_bytes, 2);
+    }
+
+    #[tokio::test]
+    async fn readd_is_identical_including_flipped() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        png(&src.join("w_nor_dx_1k.png"), [10, 20, 30]);
+        std::fs::write(src.join("LICENSE.txt"), "CC0").unwrap();
+        let plan = plan_free_copy(&src, &dst, Engine::Unity).unwrap();
+        assert_eq!(plan.actions.len(), 2);
+        let tok = tokio_util::sync::CancellationToken::new();
+        let out = copy_actions(&src, &dst, &plan, ConflictPolicy::Skip, &tok, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(out, (2, 0));
+        let flipped = image::open(dst.join("w_nor_gl_1k.png")).unwrap().to_rgb8();
+        assert_eq!(flipped.get_pixel(0, 0), &image::Rgb([10, 235, 30]));
+        assert!(!dst.join("w_nor_dx_1k.png").exists());
+        let again = plan_free_copy(&src, &dst, Engine::Unity).unwrap();
+        assert!(
+            again.conflicts.is_empty() && again.actions.is_empty(),
+            "{again:?}"
+        );
+        assert_eq!(again.identical, 2);
+    }
+
+    #[tokio::test]
+    async fn skip_policy_keeps_existing() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), "new").unwrap();
+        std::fs::write(dst.join("a.txt"), "mine").unwrap();
+        let plan = plan_free_copy(&src, &dst, Engine::Godot).unwrap();
+        let tok = tokio_util::sync::CancellationToken::new();
+        let out = copy_actions(&src, &dst, &plan, ConflictPolicy::Skip, &tok, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(out, (0, 0));
+        assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "mine");
+        copy_actions(&src, &dst, &plan, ConflictPolicy::Overwrite, &tok, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "new");
+    }
+
+    #[tokio::test]
+    async fn unconvertible_normal_is_copied_unchanged_and_counted() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("r_nor_dx_1k.tga"), "tga").unwrap();
+        let plan = plan_free_copy(&src, &dst, Engine::Unity).unwrap();
+        let tok = tokio_util::sync::CancellationToken::new();
+        let out = copy_actions(&src, &dst, &plan, ConflictPolicy::Skip, &tok, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(out, (1, 1));
+        assert_eq!(
+            std::fs::read_to_string(dst.join("r_nor_dx_1k.tga")).unwrap(),
+            "tga"
+        );
+    }
+
+    #[test]
+    fn done_messages() {
+        assert_eq!(
+            done_message("MyGame", Engine::Unreal, 0),
+            "Added to MyGame. Unreal will offer to import it: now if it's open, otherwise at its next start."
+        );
+        assert_eq!(
+            done_message("G", Engine::Unity, 1),
+            "Added to G. It's imported when you switch back to the editor. 1 normal map(s) couldn't be converted for Unity."
+        );
+        assert_eq!(
+            done_message("G", Engine::Godot, 0),
+            "Added to G. It's imported when you switch back to the editor."
+        );
     }
 }

@@ -64,6 +64,8 @@ pub fn run() {
             projects::add_project,
             add::check_add_to_project,
             add::start_add_to_project,
+            freecopy::check_free_add,
+            freecopy::start_free_add,
             sources::commands::get_catalog,
             sources::commands::get_free_states,
             sources::commands::get_free_library,

@@ -74,7 +74,7 @@ pub struct CopyOutcome {
     pub skipped_conflicts: usize,
 }
 
-fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, u64)>) -> std::io::Result<()> {
+pub(crate) fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, u64)>) -> std::io::Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         let ft = e.file_type()?;
