@@ -197,6 +197,18 @@ async function loadStates(lib: LibraryKey, redraw = true) {
   if (redraw) changed(lib);
 }
 
+let addHandler: ((lib: LibraryKey, item: CatalogItem) => void) | null = null;
+
+/** What "Add to project" on a free row does (set by the app shell). */
+export function setFreeAddHandler(fn: (lib: LibraryKey, item: CatalogItem) => void): void {
+  addHandler = fn;
+}
+
+/** Asks for the free-library folder; true when one was chosen. */
+export function chooseFreeFolder(): Promise<boolean> {
+  return chooseFolder();
+}
+
 async function chooseFolder(): Promise<boolean> {
   const dir = await open({ directory: true, title: "Folder for free-library downloads" });
   if (typeof dir !== "string") return false;
@@ -484,6 +496,11 @@ function row(lib: LibraryKey, s: LibState, i: CatalogItem, inAll = false): HTMLT
     title: `Download at ${shared.size} (or the largest size below it)`,
     onclick: () => void download(lib, i),
   });
+  const add = el("button", {
+    textContent: "Add to project",
+    title: "Copy into an Unreal, Unity or Godot project (downloads first if needed)",
+    onclick: () => addHandler?.(lib, i),
+  });
   return el(
     "tr",
     {},
@@ -492,6 +509,6 @@ function row(lib: LibraryKey, s: LibState, i: CatalogItem, inAll = false): HTMLT
     title,
     el("td", { className: "muted", textContent: KIND_ONE[i.kind] }),
     el("td", {}, badge),
-    el("td", {}, el("div", { className: "actions" }, btn)),
+    el("td", {}, el("div", { className: "actions" }, btn, add)),
   );
 }

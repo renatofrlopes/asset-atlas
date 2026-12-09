@@ -1,12 +1,14 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
-import { hideFreeTab, onFreeJobEnded, renderFreeTab } from "./free";
+import { chooseFreeFolder, hideFreeTab, onFreeJobEnded, renderFreeTab, setFreeAddHandler } from "./free";
 import { hideAllTab, redrawAllTab, renderAllTab, type AllCtx } from "./all";
 import {
   api,
   events,
+  type CatalogItem,
   type ConflictPolicy,
   type DownloadJob,
+  type Engine,
   type LibraryKey,
   type LibraryItem,
   type Progress,
@@ -361,8 +363,15 @@ function ask(title: string, body: (Node | string)[], buttons: { label: string; v
   });
 }
 
-async function pickProject(): Promise<UeProject | null> {
-  const projects = await api.listProjects();
+const ENGINE_NAME: Record<Engine, string> = { unreal: "UE", unity: "Unity", godot: "Godot" };
+
+function engineLabel(p: UeProject): string {
+  return p.engineVersion ? `${ENGINE_NAME[p.engine]} ${p.engineVersion}` : p.engine === "unreal" ? "UE ?" : ENGINE_NAME[p.engine];
+}
+
+async function pickProject(engines: Engine[]): Promise<UeProject | null> {
+  const projects = (await api.listProjects()).filter((p) => engines.includes(p.engine));
+  const onlyUnreal = engines.length === 1 && engines[0] === "unreal";
   return new Promise((resolve) => {
     const dlg = el("dialog", { className: "report picker" });
     let chosen: UeProject | null = null;
@@ -379,11 +388,16 @@ async function pickProject(): Promise<UeProject | null> {
               "button",
               { className: "project", onclick: () => pick(p) },
               el("strong", { textContent: p.name }),
-              el("span", { className: "ver-badge", textContent: p.engineVersion ? `UE ${p.engineVersion}` : "UE ?" }),
+              el("span", { className: "ver-badge", textContent: engineLabel(p) }),
               el("span", { className: "muted path", textContent: p.dir }),
             ),
           )
-        : [el("p", { className: "muted", textContent: "No Unreal projects found. Browse for one below." })]),
+        : [
+            el("p", {
+              className: "muted",
+              textContent: onlyUnreal ? "No Unreal projects found. Browse for one below." : "No projects found. Browse for one below.",
+            }),
+          ]),
     );
     dlg.append(
       el("h2", { textContent: "Add to which project?" }),
@@ -403,6 +417,20 @@ async function pickProject(): Promise<UeProject | null> {
             }
           },
         }),
+        onlyUnreal
+          ? ""
+          : el("button", {
+              textContent: "Browse for a project folder…",
+              onclick: async () => {
+                const dir = await open({ directory: true, title: "Choose a Unity or Godot project folder" });
+                if (typeof dir !== "string") return;
+                try {
+                  pick(await api.addProject(dir));
+                } catch (e) {
+                  toast(String(e));
+                }
+              },
+            }),
         el("button", { textContent: "Cancel", onclick: () => dlg.close() }),
       ),
     );
@@ -418,7 +446,7 @@ async function pickProject(): Promise<UeProject | null> {
 async function addToProject(items: LibraryItem[]) {
   items = items.filter((i) => chosenVersion(i) !== null);
   if (!items.length) return;
-  const project = await pickProject();
+  const project = await pickProject(["unreal"]);
   if (!project) return;
   const preferred: Record<string, string> = {};
   for (const i of items) preferred[i.assetId] = chosenVersion(i)!;
@@ -449,28 +477,57 @@ async function addToProject(items: LibraryItem[]) {
     );
     if (ok !== "go") return;
   }
-  let policy: ConflictPolicy = "skip";
-  const conflicts = checks.reduce((n, c) => n + c.conflicts, 0);
-  if (conflicts > 0) {
-    const choice = await ask(
-      "Files already in the project",
-      [
-        el("p", {
-          textContent: `${conflicts} file(s) in ${project.name} differ from the cached copy. Identical files are always skipped.`,
-        }),
-      ],
-      [
-        { label: "Overwrite all", value: "overwrite" },
-        { label: "Skip existing", value: "skip", primary: true },
-        { label: "Cancel", value: "cancel" },
-      ],
-    );
-    if (choice === null || choice === "cancel") return;
-    policy = choice as ConflictPolicy;
-  }
+  const policy = await askPolicy(checks.reduce((n, c) => n + c.conflicts, 0), project);
+  if (!policy) return;
   try {
     const rejected = await api.startAddToProject(ids, project.path, preferred, policy);
     if (rejected.length) toast(`${rejected.length} already being added to ${project.name}.`);
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** Overwrite or Skip when files differ; "skip" without asking when none do; null on Cancel. */
+async function askPolicy(conflicts: number, project: UeProject): Promise<ConflictPolicy | null> {
+  if (conflicts <= 0) return "skip";
+  const choice = await ask(
+    "Files already in the project",
+    [
+      el("p", {
+        textContent: `${conflicts} file(s) in ${project.name} differ from the cached copy. Identical files are always skipped.`,
+      }),
+    ],
+    [
+      { label: "Overwrite all", value: "overwrite" },
+      { label: "Skip existing", value: "skip", primary: true },
+      { label: "Cancel", value: "cancel" },
+    ],
+  );
+  return choice === "overwrite" || choice === "skip" ? choice : null;
+}
+
+async function addFreeToProject(lib: LibraryKey, item: CatalogItem) {
+  const project = await pickProject(["unreal", "unity", "godot"]);
+  if (!project) return;
+  let check;
+  try {
+    check = await api.checkFreeAdd(lib, item.id, project.path);
+  } catch (e) {
+    if (String(e) !== "noFolder" || !(await chooseFreeFolder())) {
+      if (String(e) !== "noFolder") toast(String(e));
+      return;
+    }
+    try {
+      check = await api.checkFreeAdd(lib, item.id, project.path);
+    } catch (e2) {
+      toast(String(e2));
+      return;
+    }
+  }
+  const policy = await askPolicy(check.conflicts, project);
+  if (!policy) return;
+  try {
+    if (!(await api.startFreeAdd(lib, item.id, project.path, policy))) toast("Already in the queue.");
   } catch (e) {
     toast(String(e));
   }
@@ -892,7 +949,9 @@ function drawQueue() {
     r.title.textContent =
       p.kind === "free"
         ? `${p.title} (${p.engineVersion})`
-        : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`;
+        : p.kind === "freeCopy"
+          ? `${p.title} (${p.engineVersion}) → ${p.target}`
+          : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`;
     r.bar.value = p.state === "done" ? 100 : pct;
     r.info.textContent =
       (p.state === "downloading" || p.state === "copying") && p.totalBytes
@@ -998,14 +1057,16 @@ async function boot() {
     state.error = msg;
     render();
   });
+  setFreeAddHandler((lib, item) => void addFreeToProject(lib, item));
   await events.onProgress((p) => {
     // Partial updates (e.g. a crash report with only key/state/message) merge into the row.
     p = { ...state.jobs.get(p.key), ...p } as Progress;
     state.jobs.set(p.key, p);
     renderQueue();
     const ended = p.state === "done" || p.state === "failed" || p.state === "cancelled";
-    if (p.kind === "free") {
+    if (p.kind === "free" || p.kind === "freeCopy") {
       if (ended) onFreeJobEnded();
+      if (p.kind === "freeCopy" && p.state === "done" && p.message) toast(p.message);
       return;
     }
     if (p.state === "queued") renderTable();
