@@ -8,6 +8,7 @@ pub mod freecopy;
 pub mod index;
 pub mod library;
 pub mod manifest;
+pub mod normals;
 pub mod platform;
 pub mod projects;
 pub mod search;
