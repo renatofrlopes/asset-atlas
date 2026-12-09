@@ -62,14 +62,29 @@ async fn try_fetch(
         .await
         .map(|m| m.len())
         .unwrap_or(0);
+    if f.size.is_some_and(|size| have >= size) {
+        // The .part already holds the whole file (the app closed before it was checked): check it
+        // as is; a bad one is deleted so the next attempt starts over.
+        on(Advance::Skipped(have));
+        return verify_and_place(f, &part, dest, true).await;
+    }
     let mut req = http.get(&f.url);
     if have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let mut resp = tokio::select! {
+    let resp = tokio::select! {
         _ = tok.cancelled() => return Err(AppError::Cancelled),
-        r = req.send() => r.and_then(|r| r.error_for_status()).map_err(net)?,
+        r = req.send() => r.map_err(net)?,
     };
+    if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The .part is longer than the file now is: start over.
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(AppError::Network(format!(
+            "{}: restarting the download",
+            f.rel_path
+        )));
+    }
+    let mut resp = resp.error_for_status().map_err(net)?;
     let resumed = have > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let mut out = if resumed {
         on(Advance::Skipped(have));
@@ -91,12 +106,23 @@ async fn try_fetch(
     }
     out.flush().await?;
     drop(out);
-    let len = tokio::fs::metadata(&part).await?.len();
+    verify_and_place(f, &part, dest, false).await
+}
+
+/// Checks a finished `.part` (size, then md5) and renames it into place. A wrong-size file is
+/// deleted when it's too long or `drop_bad` is set; a short one is otherwise kept to resume.
+async fn verify_and_place(
+    f: &PlannedFile,
+    part: &Path,
+    dest: &Path,
+    drop_bad: bool,
+) -> Result<(), AppError> {
+    let len = tokio::fs::metadata(part).await?.len();
     if let Some(size) = f.size
         && len != size
     {
-        if len > size {
-            let _ = tokio::fs::remove_file(&part).await;
+        if len > size || drop_bad {
+            let _ = tokio::fs::remove_file(part).await;
         }
         return Err(AppError::Network(format!(
             "{}: got {len} of {size} bytes",
@@ -104,17 +130,30 @@ async fn try_fetch(
         )));
     }
     if let Some(want) = &f.md5 {
-        let p = part.clone();
+        let p = part.to_path_buf();
         let got = tokio::task::spawn_blocking(move || md5_file(&p))
             .await
             .map_err(|e| AppError::Other(e.to_string()))??;
         if !got.eq_ignore_ascii_case(want) {
-            let _ = tokio::fs::remove_file(&part).await;
+            let _ = tokio::fs::remove_file(part).await;
             return Err(AppError::HashMismatch(f.rel_path.clone()));
         }
     }
-    tokio::fs::rename(&part, dest).await?;
+    tokio::fs::rename(part, dest).await?;
     Ok(())
+}
+
+/// Extracts a downloaded zip into `dir` and deletes it. A zip that can't be read is deleted too, so
+/// the next try downloads it again instead of reusing it.
+pub fn extract_zip(zip_path: &Path, dir: &Path) -> Result<Vec<String>, AppError> {
+    let r = unzip_into(zip_path, dir);
+    if r.is_ok()
+        || r.as_ref()
+            .is_err_and(|e| e.to_string().contains("Broken zip"))
+    {
+        std::fs::remove_file(zip_path)?;
+    }
+    r
 }
 
 fn md5_file(p: &Path) -> Result<String, AppError> {
@@ -180,6 +219,9 @@ mod tests {
                         .find_map(|l| l.strip_prefix("range: bytes="))
                         .and_then(|r| r.trim().trim_end_matches('-').parse::<usize>().ok());
                     let (status, body) = match start {
+                        Some(st) if honor_range && st >= BODY.len() => {
+                            ("416 Range Not Satisfiable", &BODY[..0])
+                        }
                         Some(st) if honor_range => ("206 Partial Content", &BODY[st..]),
                         _ => ("200 OK", BODY),
                     };
@@ -247,6 +289,67 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn fetch_file_finishes_full_length_part() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/file.bin.part"), BODY).unwrap();
+        let f = planned(serve(true).await, Some(md5_of(BODY)));
+        fetch_file(
+            &reqwest::Client::new(),
+            &f,
+            d.path(),
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(d.path().join("sub/file.bin")).unwrap(), BODY);
+        assert!(!d.path().join("sub/file.bin.part").exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fetch_file_restarts_bad_full_length_part() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/file.bin.part"), vec![b'x'; BODY.len()]).unwrap();
+        let f = planned(serve(true).await, Some(md5_of(BODY)));
+        fetch_file(
+            &reqwest::Client::new(),
+            &f,
+            d.path(),
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(d.path().join("sub/file.bin")).unwrap(), BODY);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fetch_file_restarts_after_416() {
+        // no size or md5 known: a .part longer than the file gets 416 and must start over
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(
+            d.path().join("sub/file.bin.part"),
+            vec![b'x'; BODY.len() + 5],
+        )
+        .unwrap();
+        let mut f = planned(serve(true).await, None);
+        f.size = None;
+        fetch_file(
+            &reqwest::Client::new(),
+            &f,
+            d.path(),
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(d.path().join("sub/file.bin")).unwrap(), BODY);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn fetch_file_md5_mismatch_fails_and_removes_file() {
         let d = tempfile::tempdir().unwrap();
         let f = planned(serve(true).await, Some("0".repeat(32)));
@@ -298,5 +401,20 @@ mod tests {
             std::fs::read(dir.join("sub").join("a.png")).unwrap(),
             b"png"
         );
+    }
+
+    #[test]
+    fn extract_zip_removes_a_broken_zip() {
+        let d = tempfile::tempdir().unwrap();
+        let zp = d.path().join("a.zip");
+        std::fs::write(&zp, b"not a zip at all").unwrap();
+        assert!(extract_zip(&zp, d.path()).is_err());
+        assert!(
+            !zp.exists(),
+            "a broken zip must not be kept, or every retry skips the download"
+        );
+        make_zip(&zp, &[("x.txt", b"x")]);
+        assert_eq!(extract_zip(&zp, d.path()).unwrap(), vec!["x.txt"]);
+        assert!(!zp.exists());
     }
 }

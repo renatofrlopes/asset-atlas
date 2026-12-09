@@ -122,6 +122,8 @@ export interface CatalogView {
   fetchedAt: number;
   /** Set when the refresh failed and the saved list is shown. */
   note: string | null;
+  /** The saved list is over a day old: refresh it in the background. */
+  stale: boolean;
 }
 
 /** Sizes of one asset in the free-library folder. */

@@ -100,19 +100,31 @@ export function renderFreeTab(lib: LibraryKey, host: HTMLElement, toast: (m: str
   else void loadStates(lib);
 }
 
+/** Another tab (Fab) took the view: late catalog loads must not draw over it. */
+export function hideFreeTab(): void {
+  current = null;
+  tableHost = null;
+  countLabel = null;
+}
+
 /** A free-library download ended: re-read what's on disk for the tab on screen. */
 export function onFreeJobEnded(): void {
   // Other tabs re-read their states when they're shown again.
   if (current) void loadStates(current.lib);
 }
 
-async function load(lib: LibraryKey, refresh: boolean) {
+/** Loads the catalog. `quiet` refreshes in the background, keeping the list on screen meanwhile. */
+async function load(lib: LibraryKey, refresh: boolean, quiet = false) {
   const s = libState(lib);
-  s.loading = true;
-  s.error = null;
-  if (isShown(lib)) draw();
+  if (!quiet) {
+    s.loading = true;
+    s.error = null;
+    if (isShown(lib)) draw();
+  }
+  let stale = false;
   try {
     const v = await api.getCatalog(lib, refresh);
+    stale = v.stale;
     s.items = v.items.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
     s.hay = new Map(
       v.items.map((i) => [i.id, [i.title, i.id, ...i.tags, ...i.categories].join(" ").toLowerCase()]),
@@ -121,12 +133,14 @@ async function load(lib: LibraryKey, refresh: boolean) {
     s.note = v.note;
     s.loaded = true;
   } catch (e) {
-    s.error = String(e);
+    if (quiet) s.note = `Couldn't refresh: ${e}`;
+    else s.error = String(e);
   } finally {
     s.loading = false;
   }
   await loadStates(lib, false);
   if (isShown(lib)) draw();
+  if (stale) void load(lib, true, true);
 }
 
 async function loadStates(lib: LibraryKey, redraw = true) {
@@ -208,6 +222,9 @@ function draw() {
   if (!current) return;
   const { lib, host } = current;
   const s = libState(lib);
+  // Keep letters typed within the search debounce when a redraw lands in between.
+  const typing = host.querySelector<HTMLInputElement>("input.search");
+  if (typing && document.activeElement === typing) s.search = typing.value;
 
   const search = el("input", {
     type: "search",

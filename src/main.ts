@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
-import { onFreeJobEnded, renderFreeTab } from "./free";
+import { hideFreeTab, onFreeJobEnded, renderFreeTab } from "./free";
 import {
   api,
   events,
@@ -136,8 +136,10 @@ function showTab(t: Tab) {
   currentTab = t;
   if (changed) void api.setLastTab(t).catch(() => {});
   renderTabs();
-  if (t === "fab") render();
-  else renderFreeTab(t, view, toast);
+  if (t === "fab") {
+    hideFreeTab();
+    render();
+  } else renderFreeTab(t, view, toast);
 }
 
 // ───────────── helpers ─────────────
