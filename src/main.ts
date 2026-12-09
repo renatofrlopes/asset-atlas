@@ -183,6 +183,16 @@ async function loadLibrary(refresh: boolean) {
   }
 }
 
+/** Re-reads the cached library merged with the current VaultCache scan, without a loading flash. */
+async function refreshLocalState() {
+  try {
+    state.items = await api.getLibrary(false);
+    renderTable();
+  } catch (e) {
+    toast(`Could not refresh: ${e}`);
+  }
+}
+
 async function download(items: LibraryItem[]) {
   const jobs = items.map(jobFor).filter((j): j is DownloadJob => j !== null);
   if (!jobs.length) return;
@@ -614,10 +624,9 @@ async function boot() {
   await events.onProgress((p) => {
     state.jobs.set(p.assetId, p);
     renderQueue();
-    if (p.state === "queued" || p.state === "done" || p.state === "failed" || p.state === "cancelled") {
-      if (p.state === "done") loadLibrary(false);
-      else renderTable();
-    }
+    if (p.state === "queued") renderTable();
+    // Any end state changes what's on disk (✔, ◐ or nothing), so re-read local state.
+    if (p.state === "done" || p.state === "failed" || p.state === "cancelled") refreshLocalState();
   });
   await events.onVerifyProgress((p) => {
     state.verifying.set(p.assetId, `${p.done}/${p.total}`);
