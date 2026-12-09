@@ -33,7 +33,7 @@ const state = {
   sizes: new Map<string, SizeInfo | "loading" | "error">(),
 };
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ lazy size lookups (visible rows only, 2 at a time) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── lazy size lookups (visible rows only, 2 at a time) ─────────────
 
 const sizeQueue: { item: LibraryItem; artifactId: string }[] = [];
 let sizeInFlight = 0;
@@ -88,7 +88,7 @@ const sizeObserver = new IntersectionObserver((entries) => {
 
 function sizeText(artifactId: string | null): { text: string; title: string } {
   const s = artifactId ? state.sizes.get(artifactId) : undefined;
-  if (!s || s === "loading") return { text: "â€¦", title: "" };
+  if (!s || s === "loading") return { text: "…", title: "" };
   if (s === "error") return { text: "?", title: "Size unavailable" };
   return { text: fmtBytes(s.install), title: `Download: ${fmtBytes(s.download)}` };
 }
@@ -103,7 +103,7 @@ function updateSizeCells() {
 
 const app = document.getElementById("app")!;
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ shell: tab bar, the active tab's view, and the queue (always visible) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── shell: tab bar, the active tab's view, and the queue (always visible) ─────────────
 
 type Tab = "fab" | LibraryKey;
 const TABS: { id: Tab; label: string }[] = [
@@ -140,7 +140,7 @@ function showTab(t: Tab) {
   else renderFreeTab(t, view, toast);
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── helpers ─────────────
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -214,7 +214,7 @@ const isActive = (p?: Progress) =>
   !!p &&
   (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading" || p.state === "copying");
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── actions ─────────────
 
 /** Returns true when the list came from Epic (not just the local cache). */
 async function loadLibrary(refresh: boolean): Promise<boolean> {
@@ -272,11 +272,11 @@ async function download(items: LibraryItem[]) {
 async function verify(item: LibraryItem) {
   const ver = chosenVersion(item);
   if (!ver) return;
-  state.verifying.set(item.assetId, "startingâ€¦");
+  state.verifying.set(item.assetId, "starting…");
   renderTable();
   try {
     const report = await api.verifyAsset(item.assetId, ver);
-    // A clean verify clears the â— marker on disk; reflect that in the list.
+    // A clean verify clears the ◐ marker on disk; reflect that in the list.
     if (report.bad.length === 0) await refreshLocalState();
     showReport(item, ver, report);
   } catch (e) {
@@ -302,7 +302,7 @@ function toast(msg: string) {
   setTimeout(() => t.remove(), 5000);
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ dialogs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── dialogs ─────────────
 
 /** Modal dialog; resolves with the clicked button's value, or null when dismissed. */
 function ask(title: string, body: (Node | string)[], buttons: { label: string; value: string; primary?: boolean }[]) {
@@ -367,7 +367,7 @@ async function pickProject(): Promise<UeProject | null> {
         "div",
         { className: "row end" },
         el("button", {
-          textContent: "Browse for .uprojectâ€¦",
+          textContent: "Browse for .uproject…",
           onclick: async () => {
             const file = await open({ title: "Choose an Unreal project", filters: [{ name: "Unreal project", extensions: ["uproject"] }] });
             if (typeof file !== "string") return;
@@ -451,7 +451,7 @@ async function addToProject(items: LibraryItem[]) {
   }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ views â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── views ─────────────
 
 function renderLogin() {
   if (currentTab !== "fab") return;
@@ -504,7 +504,7 @@ function render() {
   if (!state.user) return renderLogin();
   const search = el("input", {
     type: "search",
-    placeholder: "Search your library by titleâ€¦",
+    placeholder: "Search your library by title…",
     value: state.search,
     className: "search",
   });
@@ -551,13 +551,13 @@ function render() {
         "div",
         { className: "vault" },
         el("span", { className: "label", textContent: "VaultCache" }),
-        el("span", { className: "path", textContent: state.vault ?? "not found â€” choose a folder" }),
+        el("span", { className: "path", textContent: state.vault ?? "not found — choose a folder" }),
         el("button", { textContent: "Change", onclick: chooseVault }),
       ),
       el(
         "div",
         { className: "user" },
-        el("button", { textContent: state.loading ? "Loadingâ€¦" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
+        el("button", { textContent: state.loading ? "Loading…" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
         el("span", { textContent: state.user }),
         el("button", {
           textContent: "Log out",
@@ -595,7 +595,7 @@ function renderTable() {
   addSelButton.disabled = state.selected.size === 0;
 
   if (state.loading && !state.items.length) {
-    tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab libraryâ€¦" }));
+    tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab library…" }));
     return;
   }
   if (!items.length) {
@@ -615,7 +615,7 @@ function renderTable() {
     "tr",
     {},
     el("th", {}, allBox),
-    el("th", { textContent: "âœ”", title: "Downloaded" }),
+    el("th", { textContent: "✔", title: "Downloaded" }),
     el("th", {}),
     el("th", { textContent: "Title" }),
     el("th", { textContent: "Size", className: "num" }),
@@ -648,7 +648,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
   const ver = chosenVersion(item);
   const select = el("select", { className: "ver" });
   for (const v of allVersions(item)) {
-    const mark = item.downloaded.includes(v) ? " âœ”" : item.incomplete.includes(v) ? " â—" : "";
+    const mark = item.downloaded.includes(v) ? " ✔" : item.incomplete.includes(v) ? " ◐" : "";
     select.append(el("option", { value: v, textContent: v + mark, selected: v === ver }));
   }
   select.onchange = () => {
@@ -703,7 +703,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
     el("td", {}, box),
     el("td", {
       className: item.downloaded.length ? "check" : "check partial",
-      textContent: item.downloaded.length ? "âœ”" : item.incomplete.length ? "â—" : "",
+      textContent: item.downloaded.length ? "✔" : item.incomplete.length ? "◐" : "",
       title: [
         item.downloaded.length ? `Downloaded: UE ${item.downloaded.join(", ")}` : "",
         item.incomplete.length ? `Incomplete: UE ${item.incomplete.join(", ")}` : "",
@@ -721,7 +721,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
 
 const STATE_TEXT: Record<string, string> = {
   queued: "Queued",
-  fetchingManifest: "Fetching manifestâ€¦",
+  fetchingManifest: "Fetching manifest…",
   copying: "Copying",
   downloading: "Downloading",
   done: "Done",
@@ -760,7 +760,7 @@ function renderQueue() {
       const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
       const info =
         (p.state === "downloading" || p.state === "copying") && p.totalBytes
-          ? `${p.state === "copying" ? "Copying " : ""}${pct}% Â· ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} Â· ${fmtBytes(p.bytesPerSec)}/s`
+          ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
           : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
       const item = state.items.find((i) => i.assetId === p.assetId);
       const ended = p.state === "failed" || p.state === "cancelled";
@@ -782,7 +782,7 @@ function renderQueue() {
           textContent:
             p.kind === "free"
               ? `${p.title} (${p.engineVersion})`
-              : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` â†’ ${p.target}` : ""}`,
+              : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`,
         }),
         bar,
         el("span", { className: "job-info", textContent: info }),
@@ -817,7 +817,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
           : "ok";
   const ok = r.bad.length === 0;
   dlg.append(
-    el("h2", { textContent: `${item.title} â€” UE ${ver}` }),
+    el("h2", { textContent: `${item.title} — UE ${ver}` }),
     el("p", { className: "muted", textContent: r.folder }),
     el("p", {
       className: ok ? "good" : "error",
@@ -828,7 +828,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
       : el(
           "ul",
           { className: "bad-list" },
-          ...r.bad.slice(0, 500).map(([path, s]) => el("li", { textContent: `${path} â€” ${describe(s)}` })),
+          ...r.bad.slice(0, 500).map(([path, s]) => el("li", { textContent: `${path} — ${describe(s)}` })),
         ),
     el(
       "div",
@@ -855,7 +855,7 @@ function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
   dlg.showModal();
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ boot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ───────────── boot ─────────────
 
 let mainStarted = false;
 
@@ -896,7 +896,7 @@ async function boot() {
       return;
     }
     if (p.state === "queued" && tableHost) renderTable();
-    // Any end state changes what's on disk (âœ”, â— or nothing), so re-read local state.
+    // Any end state changes what's on disk (✔, ◐ or nothing), so re-read local state.
     if (ended && state.user) refreshLocalState();
   });
   await events.onVerifyProgress((p) => {
@@ -908,7 +908,7 @@ async function boot() {
   app.replaceChildren(tabBar, view, queueHost);
   renderTabs();
   if (currentTab !== "fab") renderFreeTab(currentTab, view, toast);
-  else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic sessionâ€¦" }));
+  else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
   try {
     state.user = await api.authStatus();
   } catch (e) {
