@@ -1,4 +1,5 @@
 //! VaultCache detection, folder naming and scanning of already-downloaded assets.
+use crate::platform::EpicRoots;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -12,8 +13,15 @@ pub struct LocalFolder {
 /// Present in an asset folder while a download/repair is unfinished.
 pub const INCOMPLETE_MARKER: &str = ".fabmd-incomplete";
 
-pub fn detect_vault(local_appdata: &Path) -> Option<PathBuf> {
-    eglv2_vault(local_appdata).or_else(|| classic_vault(local_appdata))
+/// The launcher's VaultCache: new launcher settings, then classic launcher ini,
+/// then the launcher's default folder if it exists.
+pub fn detect_vault(roots: &EpicRoots) -> Option<PathBuf> {
+    roots
+        .eglv2
+        .as_deref()
+        .and_then(eglv2_vault)
+        .or_else(|| classic_vault(&roots.settings, roots.launcher_cfg_prefix))
+        .or_else(|| roots.default_vault.clone().filter(|d| d.is_dir()))
 }
 
 fn non_empty(s: Option<&str>) -> Option<PathBuf> {
@@ -22,8 +30,8 @@ fn non_empty(s: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn eglv2_vault(local_appdata: &Path) -> Option<PathBuf> {
-    let p = local_appdata.join("com.epicgames.eglv2/fab/fab-settings.json");
+fn eglv2_vault(eglv2: &Path) -> Option<PathBuf> {
+    let p = eglv2.join("fab/fab-settings.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
     non_empty(
         v.pointer("/pluginOverrides/diskExport/customExportLocation")
@@ -32,12 +40,12 @@ fn eglv2_vault(local_appdata: &Path) -> Option<PathBuf> {
     .or_else(|| non_empty(v.get("downloadLocation").and_then(|x| x.as_str())))
 }
 
-fn classic_vault(local_appdata: &Path) -> Option<PathBuf> {
-    let cfg = local_appdata.join("EpicGamesLauncher/Saved/Config");
+fn classic_vault(settings: &Path, cfg_prefix: &str) -> Option<PathBuf> {
+    let cfg = settings.join("EpicGamesLauncher/Saved/Config");
     let mut dirs: Vec<_> = std::fs::read_dir(cfg)
         .ok()?
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("Windows"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with(cfg_prefix))
         .map(|e| e.path())
         .collect();
     dirs.sort();
@@ -158,11 +166,59 @@ pub fn resolve_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Os;
     use std::fs;
 
     fn write(p: &Path, s: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, s).unwrap();
+    }
+
+    fn win(d: &Path) -> EpicRoots {
+        EpicRoots::for_os(Os::Windows, d, Some(d)).unwrap()
+    }
+
+    /// Mac layout rooted in a temp dir (settings = `d`, default vault = `d/Shared`).
+    fn mac(d: &Path) -> EpicRoots {
+        EpicRoots {
+            settings: d.to_path_buf(),
+            eglv2: Some(d.join("com.epicgames.eglv2")),
+            default_vault: Some(d.join("Shared")),
+            ..EpicRoots::for_os(Os::Mac, d, None).unwrap()
+        }
+    }
+
+    #[test]
+    fn detects_classic_vault_with_mac_roots() {
+        let d = tempfile::tempdir().unwrap();
+        write(
+            &d.path()
+                .join("EpicGamesLauncher/Saved/Config/Mac/GameUserSettings.ini"),
+            "[Launcher]\nVaultCacheLocation=/Vault\n",
+        );
+        assert_eq!(detect_vault(&mac(d.path())), Some(PathBuf::from("/Vault")));
+    }
+
+    #[test]
+    fn default_vault_used_only_if_it_exists() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(detect_vault(&mac(d.path())), None);
+        fs::create_dir_all(d.path().join("Shared")).unwrap();
+        assert_eq!(detect_vault(&mac(d.path())), Some(d.path().join("Shared")));
+    }
+
+    #[test]
+    fn mac_roots_missing_files_detect_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = mac(d.path());
+        r.default_vault = None;
+        // a Windows launcher config must not be picked up on a Mac
+        write(
+            &d.path()
+                .join("EpicGamesLauncher/Saved/Config/Windows/GameUserSettings.ini"),
+            "VaultCacheLocation=E:\\Vault\n",
+        );
+        assert_eq!(detect_vault(&r), None);
     }
 
     #[test]
@@ -172,7 +228,7 @@ mod tests {
             &d.path().join("com.epicgames.eglv2/fab/fab-settings.json"),
             r#"{"downloadLocation":"D:\\A","pluginOverrides":{"diskExport":{"customExportLocation":"F:\\B"}}}"#,
         );
-        assert_eq!(detect_vault(d.path()), Some(PathBuf::from("F:\\B")));
+        assert_eq!(detect_vault(&win(d.path())), Some(PathBuf::from("F:\\B")));
     }
 
     #[test]
@@ -182,19 +238,22 @@ mod tests {
             &d.path().join("com.epicgames.eglv2/fab/fab-settings.json"),
             r#"{"downloadLocation":"D:\\A","pluginOverrides":{"diskExport":{"customExportLocation":null}}}"#,
         );
-        assert_eq!(detect_vault(d.path()), Some(PathBuf::from("D:\\A")));
+        assert_eq!(detect_vault(&win(d.path())), Some(PathBuf::from("D:\\A")));
     }
 
     #[test]
     fn detects_classic_ini() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(detect_vault(d.path()), None);
+        assert_eq!(detect_vault(&win(d.path())), None);
         write(
             &d.path()
                 .join("EpicGamesLauncher/Saved/Config/Windows/GameUserSettings.ini"),
             "[Launcher]\r\nDefaultAppInstallLocation=C:\\X\r\nVaultCacheLocation=E:\\Vault\r\n",
         );
-        assert_eq!(detect_vault(d.path()), Some(PathBuf::from("E:\\Vault")));
+        assert_eq!(
+            detect_vault(&win(d.path())),
+            Some(PathBuf::from("E:\\Vault"))
+        );
     }
 
     #[test]

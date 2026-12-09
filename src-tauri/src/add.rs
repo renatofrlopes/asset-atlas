@@ -142,8 +142,8 @@ pub struct AddCheck {
 }
 
 fn project_for(path: &str) -> Result<UeProject, String> {
-    let appdata = dirs::data_local_dir().ok_or("No local app data folder.")?;
-    crate::projects::discover(&appdata, &[PathBuf::from(path)])
+    let roots = crate::platform::EpicRoots::current().ok_or("No home folder.")?;
+    crate::projects::discover(&roots, &[PathBuf::from(path)])
         .into_iter()
         .find(|p| p.path.eq_ignore_ascii_case(path) || Path::new(&p.path) == Path::new(path))
         .ok_or_else(|| format!("Project not found: {path}"))

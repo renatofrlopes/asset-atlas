@@ -7,6 +7,7 @@ pub mod error;
 pub mod index;
 pub mod library;
 pub mod manifest;
+pub mod platform;
 pub mod projects;
 pub mod sizes;
 pub mod state;

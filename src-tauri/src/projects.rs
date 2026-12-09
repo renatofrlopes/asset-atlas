@@ -1,4 +1,5 @@
 //! Discovering Unreal Engine projects on this machine.
+use crate::platform::EpicRoots;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -70,15 +71,18 @@ fn project_at(path: &Path, last_opened: Option<String>) -> Option<UeProject> {
     })
 }
 
-pub fn discover(local_appdata: &Path, extra: &[PathBuf]) -> Vec<UeProject> {
+/// Projects from every installed editor version's recent list, then `extra` (user-added).
+pub fn discover(roots: &EpicRoots, extra: &[PathBuf]) -> Vec<UeProject> {
     use std::collections::HashMap;
     // key -> (path as first seen, newest LastOpenTime)
     let mut recent: HashMap<String, (PathBuf, String)> = HashMap::new();
-    if let Ok(versions) = std::fs::read_dir(local_appdata.join("UnrealEngine")) {
+    if let Ok(versions) = std::fs::read_dir(roots.settings.join("UnrealEngine")) {
         for v in versions.flatten() {
             let ini = v
                 .path()
-                .join("Saved/Config/WindowsEditor/EditorSettings.ini");
+                .join("Saved/Config")
+                .join(roots.editor_cfg)
+                .join("EditorSettings.ini");
             let Ok(text) = std::fs::read_to_string(ini) else {
                 continue;
             };
@@ -118,8 +122,8 @@ use tauri::State;
 #[tauri::command(async)]
 pub fn list_projects(state: State<'_, AppState>) -> Vec<UeProject> {
     let extra = state.config.lock().unwrap().extra_projects.clone();
-    dirs::data_local_dir()
-        .map(|d| discover(&d, &extra))
+    EpicRoots::current()
+        .map(|r| discover(&r, &extra))
         .unwrap_or_default()
 }
 
@@ -145,6 +149,7 @@ pub fn add_project(state: State<'_, AppState>, path: String) -> Result<UeProject
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Os;
     use std::fs;
 
     #[test]
@@ -154,10 +159,7 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/My Projects/Alpha/Alpha.uproject\",
 RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastOpenTime=2026.12.04-00.14.42)\r\n";
         let r = parse_recent(ini);
         assert_eq!(r.len(), 2);
-        assert_eq!(
-            r[0].0,
-            PathBuf::from("D:/My Projects/Alpha/Alpha.uproject")
-        );
+        assert_eq!(r[0].0, PathBuf::from("D:/My Projects/Alpha/Alpha.uproject"));
         assert_eq!(r[0].1, "2026.12.09-00.41.53");
     }
 
@@ -183,7 +185,11 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
     }
 
     fn write_ini(appdata: &Path, ver: &str, entries: &[(&Path, &str)]) {
-        let dir = appdata.join(format!("UnrealEngine/{ver}/Saved/Config/WindowsEditor"));
+        write_editor_ini(appdata, "WindowsEditor", ver, entries)
+    }
+
+    fn write_editor_ini(settings: &Path, editor: &str, ver: &str, entries: &[(&Path, &str)]) {
+        let dir = settings.join(format!("UnrealEngine/{ver}/Saved/Config/{editor}"));
         fs::create_dir_all(&dir).unwrap();
         let mut s = String::from("[/Script/UnrealEd.EditorSettings]\n");
         for (p, t) in entries {
@@ -221,7 +227,8 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
             ],
         );
 
-        let list = discover(&appdata, &[extra.clone(), old.clone()]);
+        let roots = EpicRoots::for_os(Os::Windows, &appdata, Some(&appdata)).unwrap();
+        let list = discover(&roots, &[extra.clone(), old.clone()]);
         let names: Vec<_> = list.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, vec!["New", "Old", "Extra"]);
         assert_eq!(list[0].engine_version.as_deref(), Some("5.8"));
@@ -229,5 +236,29 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
         assert_eq!(list[2].engine_version, None);
         assert_eq!(list[2].last_opened, None);
         assert_eq!(PathBuf::from(&list[1].dir), old.parent().unwrap());
+    }
+
+    #[test]
+    fn discovers_linux_editor_recent_projects() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let proj = make_project(d.path(), "Games/Alpha/Alpha.uproject", "5.8");
+        let roots = EpicRoots::for_os(Os::Linux, &home, None).unwrap();
+        write_editor_ini(
+            &roots.settings,
+            "LinuxEditor",
+            "5.8",
+            &[(&proj, "2026.12.01-10.00.00")],
+        );
+        // a Windows editor config must be ignored on Linux
+        let other = make_project(d.path(), "Games/Beta/Beta.uproject", "5.8");
+        write_editor_ini(
+            &roots.settings,
+            "WindowsEditor",
+            "5.8",
+            &[(&other, "2026.12.02-10.00.00")],
+        );
+        let names: Vec<_> = discover(&roots, &[]).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["Alpha"]);
     }
 }

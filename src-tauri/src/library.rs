@@ -235,7 +235,7 @@ use tauri::State;
 
 pub fn effective_vault(state: &AppState) -> Option<PathBuf> {
     let over = state.config.lock().unwrap().vault_override.clone();
-    over.or_else(|| detect_vault(&dirs::data_local_dir()?))
+    over.or_else(|| detect_vault(&crate::platform::EpicRoots::current()?))
 }
 
 fn cache_path(state: &AppState) -> PathBuf {
