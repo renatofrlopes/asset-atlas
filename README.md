@@ -1,12 +1,12 @@
 # Fab Multi-Downloader
 
-A Windows desktop app for your [Fab](https://www.fab.com) library. It works like the Epic launcher's
+A desktop app for Windows, macOS and Linux for your [Fab](https://www.fab.com) library. It works like the Epic launcher's
 Fab tab, with some additions:
 
 ![Fab Multi-Downloader showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
 
 <details>
-<summary>Light theme (follows the Windows app mode)</summary>
+<summary>Light theme (follows the system setting)</summary>
 
 ![The same library view in the light theme](docs/screenshot-light.png)
 
@@ -24,7 +24,7 @@ Fab tab, with some additions:
   detected automatically, or you can browse for a `.uproject`). It warns when the engine versions don't
   match and never overwrites differing files without asking.
 - **Size** of each title, fetched lazily from its manifest and cached.
-- **Light and dark themes**, following the Windows "Choose your app mode" setting.
+- **Light and dark themes**, following your system's light/dark setting.
 
 Downloads land in the same `<Title> UE_<version>\Content\…` layout the launcher uses, so the
 launcher and Unreal see them as normal VaultCache entries.
@@ -40,6 +40,20 @@ Fab sometimes blocks manifest requests with a Cloudflare 403. The app retries wi
 shows *"Fab refused the manifest request (403). Try again later."* Chunk downloads themselves are not
 affected.
 
+## Install
+
+Download the installer for your system from [Releases](../../releases).
+
+| System | File | Notes |
+| --- | --- | --- |
+| Windows 10/11 (x64) | `…_x64-setup.exe` | Not code-signed: SmartScreen warns, choose **More info → Run anyway**. |
+| macOS 11+ (Intel and Apple Silicon) | `…_universal.dmg` | Not notarized by Apple. Drag the app to Applications, then right-click it → **Open** the first time. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Fab Multi-Downloader.app"`. |
+| Linux x86_64 | `….AppImage` or `….deb` | AppImage: `chmod +x` it and run. Needs WebKitGTK 4.1 (present on current GNOME/KDE desktops). To stay signed in between launches you need a Secret Service keyring such as GNOME Keyring or KWallet; without one the app works but asks you to sign in each time. |
+
+The VaultCache and Unreal projects are found automatically where the Epic launcher and Unreal Editor
+keep their settings on Windows and macOS; the macOS locations are untested so far. Linux has no Epic
+launcher, so pick your VaultCache folder with **Change** the first time.
+
 ## Using it
 
 1. **Sign in with Epic.** A login window opens, and the app captures the authorization code automatically.
@@ -53,22 +67,33 @@ affected.
 
 | What | Where |
 | --- | --- |
-| Epic session (refresh token only) | Windows Credential Manager, entry `fab-multi-downloader` / `epic-session` |
-| Settings (`config.json`), library cache, download index, size cache | `%APPDATA%\fab-multi-downloader\` |
+| Epic session (refresh token only) | System keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service), entry `fab-multi-downloader` / `epic-session` |
+| Settings (`config.json`), library cache, download index, size cache | Windows `%APPDATA%\fab-multi-downloader\`, macOS `~/Library/Application Support/fab-multi-downloader/`, Linux `~/.local/share/fab-multi-downloader/` |
 | Downloads | your VaultCache folder |
 | Interrupted download marker | `.fabmd-incomplete` inside the asset folder, plus `*.part` files |
 
 ## Building
 
-Requirements: Rust (stable, MSVC), Visual Studio C++ Build Tools, Node 20+, and WebView2 (included with Windows 11).
+Requirements: Rust (stable), Node 20+, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+for your system (Windows: Visual Studio C++ Build Tools and WebView2; macOS: Xcode command line tools;
+Linux: WebKitGTK 4.1 and `libdbus-1-dev`).
 
 ```powershell
 npm install
 npm run tauri dev      # run in development
-npm run tauri build    # installer in src-tauri\target\release\bundle\nsis\
-.\scripts\build-release.ps1   # same, without embedding your user folder paths (use for releases)
+npm run tauri build    # installers for this system in src-tauri/target/release/bundle/
+.\scripts\build-release.ps1   # Windows only: local build without your user folder paths
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # backend tests
 ```
+
+## Releasing
+
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+2. Commit, then tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
+3. GitHub Actions (`.github/workflows/release.yml`) builds the Windows, macOS and Linux installers on
+   GitHub's machines and attaches them to a **draft** release. Check it and click **Publish**.
+
+Every push also runs the tests on all three systems (`.github/workflows/ci.yml`).
 
 ## Layout
 
@@ -82,6 +107,7 @@ src-tauri/src/
   download.rs        parallel chunk downloader, queue, resume/cancel
   verify.rs          manifest-based verification
   sizes.rs           cached asset sizes
+  platform.rs        where Epic/Unreal keep their files on each OS
   projects.rs        Unreal project discovery
   copy.rs, add.rs    "Add to project"
 docs/superpowers/    design specs and implementation plans
