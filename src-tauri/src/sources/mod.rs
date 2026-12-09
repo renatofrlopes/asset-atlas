@@ -152,7 +152,7 @@ pub fn license_from_slug(slug: &str) -> License {
     }
 }
 
-fn size_num(s: &str) -> Option<u32> {
+pub(crate) fn size_num(s: &str) -> Option<u32> {
     s.strip_suffix(['K', 'k'])?.parse().ok()
 }
 
