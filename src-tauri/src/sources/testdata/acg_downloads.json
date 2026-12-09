@@ -73,10 +73,10 @@
    "type": "substance",
    "downloads": [
     {
-     "attributes": "SBSAR",
-     "extension": "zip",
-     "url": "https://ambientcg.com/get?file=Substance001_SBSAR.zip",
-     "size": 1000
+     "attributes": "COMPILED",
+     "extension": "sbsar",
+     "url": "https://ambientcg.com/get?file=Substance001_COMPILED.sbsar",
+     "size": 888918
     }
    ]
   }

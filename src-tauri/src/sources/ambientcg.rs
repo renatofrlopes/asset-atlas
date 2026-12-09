@@ -61,6 +61,8 @@ struct Dl<'a> {
     size_label: Option<String>,
     url: &'a str,
     bytes: Option<u64>,
+    /// "zip" for most assets; some come as a single file (.sbsar, .obj, .exr).
+    extension: &'a str,
 }
 
 fn downloads(asset: &Value) -> Vec<Dl<'_>> {
@@ -79,6 +81,7 @@ fn downloads(asset: &Value) -> Vec<Dl<'_>> {
                         size_label,
                         url: d["url"].as_str()?,
                         bytes: d["size"].as_u64(),
+                        extension: d["extension"].as_str().unwrap_or("zip"),
                     })
                 })
                 .collect()
@@ -86,13 +89,13 @@ fn downloads(asset: &Value) -> Vec<Dl<'_>> {
         .unwrap_or_default()
 }
 
-fn zip_name(d: &Dl, id: &str) -> String {
+fn file_name(d: &Dl, id: &str) -> String {
     d.url
         .split("file=")
         .nth(1)
         .map(|s| s.split('&').next().unwrap_or(s).to_string())
         .filter(|s| !s.is_empty() && !s.contains(['/', '\\']))
-        .unwrap_or_else(|| format!("{id}_{}.zip", d.attributes))
+        .unwrap_or_else(|| format!("{id}_{}.{}", d.attributes, d.extension))
 }
 
 /// The zip to download for an asset (from `/assets?id=…&include=downloads`) at the picked size:
@@ -124,10 +127,10 @@ pub fn plan_download(kind: Kind, asset: &Value, picked: &str) -> Option<Download
         resolved_size: resolved,
         files: vec![PlannedFile {
             url: chosen.url.to_string(),
-            rel_path: zip_name(chosen, id),
+            rel_path: file_name(chosen, id),
             size: chosen.bytes,
             md5: None,
-            unzip: true,
+            unzip: chosen.extension.eq_ignore_ascii_case("zip"),
         }],
     })
 }
@@ -204,7 +207,16 @@ mod tests {
     #[test]
     fn acg_other_without_sizes_takes_only_download() {
         let plan = plan_download(Kind::Other, &asset("Substance001"), "2K").unwrap();
-        assert_eq!(plan.resolved_size, "SBSAR");
-        assert!(plan.files[0].url.ends_with("Substance001_SBSAR.zip"));
+        assert_eq!(plan.resolved_size, "COMPILED");
+        assert!(plan.files[0].url.ends_with("Substance001_COMPILED.sbsar"));
+    }
+
+    #[test]
+    fn acg_unzips_only_zip_downloads() {
+        let plan = plan_download(Kind::Other, &asset("Substance001"), "2K").unwrap();
+        assert!(!plan.files[0].unzip, "an .sbsar is kept as is");
+        assert_eq!(plan.files[0].rel_path, "Substance001_COMPILED.sbsar");
+        let plan = plan_download(Kind::Material, &asset("Bricks076C"), "2K").unwrap();
+        assert!(plan.files[0].unzip);
     }
 }

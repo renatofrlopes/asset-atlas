@@ -62,6 +62,37 @@ pub struct CatalogView {
     pub items: Vec<CatalogItem>,
     pub fetched_at: u64,
     pub note: Option<String>,
+    /// Older than a day: the UI refreshes it in the background.
+    pub stale: bool,
+}
+
+/// The saved catalog, shown at once even when it's old (`stale` asks the UI to refresh it in the
+/// background); `None` when there is none or a refresh was asked for.
+pub fn serve_cached(
+    cached: Option<&catalog::CachedCatalog>,
+    refresh: bool,
+    now: u64,
+) -> Option<CatalogView> {
+    let c = cached.filter(|_| !refresh)?;
+    Some(CatalogView {
+        items: c.items.clone(),
+        fetched_at: c.fetched_at,
+        note: None,
+        stale: catalog::is_stale(c, now),
+    })
+}
+
+/// A size to download: one of `SIZES`, or a size label an earlier plan resolved to (a Retry sends
+/// that back, e.g. "COMPILED" for an ambientCG asset without sizes). It becomes a folder name.
+pub fn check_size(size: &str) -> Result<(), String> {
+    if !size.is_empty()
+        && size.len() <= 32
+        && size.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        Ok(())
+    } else {
+        Err(format!("Unknown size: {size}"))
+    }
 }
 
 #[tauri::command]
@@ -73,16 +104,8 @@ pub async fn get_catalog(
     let lib = parse_lib(&lib)?;
     let data_dir = app.state::<AppState>().data_dir.clone();
     let now = catalog::now_secs();
-    let cached = catalog::load(&data_dir, lib);
-    if let Some(c) = &cached
-        && !refresh
-        && !catalog::is_stale(c, now)
-    {
-        return Ok(CatalogView {
-            items: c.items.clone(),
-            fetched_at: c.fetched_at,
-            note: None,
-        });
+    if let Some(v) = serve_cached(catalog::load(&data_dir, lib).as_ref(), refresh, now) {
+        return Ok(v);
     }
     let fetched = catalog::fetch(api_http(), lib).await;
     match catalog::refresh(&data_dir, lib, fetched, now) {
@@ -90,6 +113,7 @@ pub async fn get_catalog(
             items: c.items,
             fetched_at: c.fetched_at,
             note,
+            stale: false,
         }),
         (None, note) => Err(note.unwrap_or_else(|| "Couldn't load the catalog".into())),
     }
@@ -188,9 +212,7 @@ pub async fn start_free_download(
     size: String,
 ) -> Result<FreeStart, String> {
     let lib = parse_lib(&lib)?;
-    if !SIZES.contains(&size.as_str()) {
-        return Err(format!("Unknown size: {size}"));
-    }
+    check_size(&size)?;
     if id.is_empty()
         || !id
             .chars()
@@ -283,10 +305,9 @@ async fn download_free(
         }
         if f.unzip {
             let (z, d) = (dest.clone(), dir.clone());
-            let mut extracted = tokio::task::spawn_blocking(move || fetchfile::unzip_into(&z, &d))
+            let mut extracted = tokio::task::spawn_blocking(move || fetchfile::extract_zip(&z, &d))
                 .await
                 .map_err(|e| AppError::Other(e.to_string()))??;
-            tokio::fs::remove_file(&dest).await?;
             files.append(&mut extracted);
         } else {
             files.push(f.rel_path.clone());
@@ -323,6 +344,31 @@ mod tests {
         };
         assert_eq!(decide("4K", Some(&st), folder), Decision::Queue);
         assert_eq!(decide("4K", None, folder), Decision::Queue);
+    }
+
+    #[test]
+    fn cached_catalog_served_without_fetch_even_when_stale() {
+        use crate::sources::catalog::CachedCatalog;
+        let c = CachedCatalog {
+            fetched_at: 1_000,
+            items: vec![],
+        };
+        let v = serve_cached(Some(&c), false, 1_000 + 2 * 86_400).unwrap();
+        assert!(v.stale);
+        assert_eq!(v.fetched_at, 1_000);
+        assert!(!serve_cached(Some(&c), false, 1_001).unwrap().stale);
+        assert!(serve_cached(Some(&c), true, 1_001).is_none());
+        assert!(serve_cached(None, false, 1_001).is_none());
+    }
+
+    #[test]
+    fn start_size_accepts_resolved_labels_for_retry() {
+        for ok in ["1K", "8K", "COMPILED", "SBSAR", "LQ-2K-PNG"] {
+            assert!(check_size(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "../x", "a/b", "2K:x"] {
+            assert!(check_size(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
