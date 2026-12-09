@@ -80,6 +80,46 @@ impl EpicRoots {
     }
 }
 
+/// Where Unity Hub and the Godot editor keep their lists of projects.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EngineLists {
+    /// Unity Hub's `projects-v1.json`.
+    pub unity_hub: Option<PathBuf>,
+    /// The Godot editor's `projects.cfg`.
+    pub godot: Option<PathBuf>,
+}
+
+impl EngineLists {
+    /// `appdata` is the roaming app-data folder on Windows (unused elsewhere).
+    pub fn for_os(os: Os, home: &Path, appdata: Option<&Path>) -> EngineLists {
+        let (unity, godot) = match os {
+            Os::Windows => match appdata {
+                Some(a) => (a.join("UnityHub"), a.join("Godot")),
+                None => return EngineLists::default(),
+            },
+            Os::Mac => {
+                let s = home.join("Library/Application Support");
+                (s.join("UnityHub"), s.join("Godot"))
+            }
+            Os::Linux => (
+                home.join(".config/UnityHub"),
+                home.join(".local/share/godot"),
+            ),
+        };
+        EngineLists {
+            unity_hub: Some(unity.join("projects-v1.json")),
+            godot: Some(godot.join("projects.cfg")),
+        }
+    }
+
+    pub fn current() -> EngineLists {
+        let Some(home) = dirs::home_dir() else {
+            return EngineLists::default();
+        };
+        EngineLists::for_os(Os::current(), &home, dirs::config_dir().as_deref())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +171,45 @@ mod tests {
             ("Linux", "LinuxEditor")
         );
         assert_eq!(l.default_vault, None);
+    }
+
+    #[test]
+    fn engine_lists_for_each_os() {
+        let w = EngineLists::for_os(
+            Os::Windows,
+            Path::new("C:/Users/u"),
+            Some(Path::new("C:/R")),
+        );
+        assert_eq!(
+            w.unity_hub,
+            Some(PathBuf::from("C:/R/UnityHub/projects-v1.json"))
+        );
+        assert_eq!(w.godot, Some(PathBuf::from("C:/R/Godot/projects.cfg")));
+        assert_eq!(
+            EngineLists::for_os(Os::Windows, Path::new("C:/Users/u"), None),
+            EngineLists::default()
+        );
+        let m = EngineLists::for_os(Os::Mac, Path::new("/Users/u"), None);
+        assert_eq!(
+            m.unity_hub,
+            Some(PathBuf::from(
+                "/Users/u/Library/Application Support/UnityHub/projects-v1.json"
+            ))
+        );
+        assert_eq!(
+            m.godot,
+            Some(PathBuf::from(
+                "/Users/u/Library/Application Support/Godot/projects.cfg"
+            ))
+        );
+        let l = EngineLists::for_os(Os::Linux, Path::new("/home/u"), None);
+        assert_eq!(
+            l.unity_hub,
+            Some(PathBuf::from("/home/u/.config/UnityHub/projects-v1.json"))
+        );
+        assert_eq!(
+            l.godot,
+            Some(PathBuf::from("/home/u/.local/share/godot/projects.cfg"))
+        );
     }
 }

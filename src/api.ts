@@ -77,8 +77,12 @@ export interface SizeInfo {
   download: number;
 }
 
+export type Engine = "unreal" | "unity" | "godot";
+
 export interface UeProject {
   name: string;
+  engine: Engine;
+  /** Unreal: the .uproject file. Unity and Godot: the project folder. */
   path: string;
   dir: string;
   engineVersion: string | null;

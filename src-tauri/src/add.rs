@@ -57,6 +57,7 @@ mod tests {
         use crate::platform::Os;
         let p = |path: &str, name: &str| UeProject {
             name: name.into(),
+            engine: crate::projects::Engine::Unreal,
             path: path.into(),
             dir: String::new(),
             engine_version: None,
@@ -90,6 +91,7 @@ mod tests {
     fn project() -> UeProject {
         UeProject {
             name: "Game".into(),
+            engine: crate::projects::Engine::Unreal,
             path: "P:/Game/Game.uproject".into(),
             dir: "P:/Game".into(),
             engine_version: Some("5.8".into()),
@@ -147,6 +149,17 @@ mod tests {
             ("5.8".into(), true)
         );
     }
+
+    #[test]
+    fn fab_add_refuses_other_engines() {
+        let mut p = project();
+        assert!(require_unreal(p.clone()).is_ok());
+        p.engine = crate::projects::Engine::Unity;
+        assert_eq!(
+            require_unreal(p).unwrap_err(),
+            "Fab assets can only be added to Unreal projects."
+        );
+    }
 }
 
 // ───────────────────────── Tauri commands ─────────────────────────
@@ -194,10 +207,21 @@ pub fn pick_project(
     list.into_iter().nth(i)
 }
 
-fn project_for(path: &str) -> Result<UeProject, String> {
+/// The project (of any engine) the UI picked by path.
+pub fn project_for(path: &str) -> Result<UeProject, String> {
     let roots = crate::platform::EpicRoots::current().ok_or("No home folder.")?;
-    let list = crate::projects::discover(&roots, &[PathBuf::from(path)]);
+    let lists = crate::platform::EngineLists::current();
+    let list = crate::projects::discover(&roots, &lists, &[PathBuf::from(path)]);
     pick_project(list, path, roots.os).ok_or_else(|| format!("Project not found: {path}"))
+}
+
+/// Fab assets are Unreal content: other engines' projects are refused.
+pub fn require_unreal(p: UeProject) -> Result<UeProject, String> {
+    if p.engine == crate::projects::Engine::Unreal {
+        Ok(p)
+    } else {
+        Err("Fab assets can only be added to Unreal projects.".into())
+    }
 }
 
 fn items_by_id(state: &AppState) -> Result<HashMap<String, LibraryItem>, String> {
@@ -257,7 +281,7 @@ pub async fn check_add_to_project(
     preferred: HashMap<String, String>,
 ) -> Result<Vec<AddCheck>, String> {
     let state = app.state::<AppState>();
-    let project = project_for(&project_path)?;
+    let project = require_unreal(project_for(&project_path)?)?;
     let items = items_by_id(&state)?;
     let dst = PathBuf::from(&project.dir).join("Content");
     let mut out = Vec::new();
@@ -374,7 +398,7 @@ pub fn start_add_to_project(
     policy: ConflictPolicy,
 ) -> Result<Vec<String>, String> {
     let state = app.state::<AppState>();
-    let project = project_for(&project_path)?;
+    let project = require_unreal(project_for(&project_path)?)?;
     let items = items_by_id(&state)?;
     let mut rejected = Vec::new();
     for (job, info) in prepare_copies(&items, &asset_ids, &preferred, &project)? {
