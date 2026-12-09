@@ -282,6 +282,7 @@ pub fn target_folder(
         engine_version,
         index_folder,
         key_shared,
+        crate::platform::Os::current(),
     ))
 }
 

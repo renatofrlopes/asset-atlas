@@ -135,9 +135,12 @@ pub fn resolve_folder(
     engine_version: &str,
     index_folder: Option<&str>,
     key_shared: bool,
+    os: crate::platform::Os,
 ) -> PathBuf {
     let exact = folder_name(title, engine_version);
-    // Exact name first (case-sensitive file systems can hold both), then ignoring case.
+    // Exact name first (case-sensitive file systems can hold both), then ignoring case —
+    // except where another title differs only by case and the file system tells them apart.
+    let ignore_case = !key_shared || os == crate::platform::Os::Windows;
     let named = |name: &str| {
         let file = |f: &&LocalFolder| f.path.file_name().map(|n| n.to_string_lossy().into_owned());
         folders
@@ -146,7 +149,7 @@ pub fn resolve_folder(
             .or_else(|| {
                 folders
                     .iter()
-                    .find(|f| file(f).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+                    .find(|f| ignore_case && file(f).is_some_and(|n| n.eq_ignore_ascii_case(name)))
             })
     };
     if let Some(f) = named(&exact) {
@@ -305,17 +308,17 @@ mod tests {
         let folders = vec![lf("Sci-Fi Crates UE_5.7"), lf("Old Name UE_5.7")];
         // exact
         assert_eq!(
-            resolve_folder(v, &folders, "Sci-Fi Crates", "5.7", None, true),
+            resolve_folder(v, &folders, "Sci-Fi Crates", "5.7", None, true, Os::Windows),
             v.join("Sci-Fi Crates UE_5.7")
         );
         // a different title with the same key must NOT reuse the other's folder
         assert_eq!(
-            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, true),
+            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, true, Os::Windows),
             v.join("SciFi Crates UE_5.7")
         );
         // unique fuzzy match is reused (launcher naming quirks)
         assert_eq!(
-            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, false),
+            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, false, Os::Windows),
             v.join("Sci-Fi Crates UE_5.7")
         );
         // index wins over fuzzy
@@ -326,13 +329,22 @@ mod tests {
                 "New Name",
                 "5.7",
                 Some("Old Name UE_5.7"),
-                true
+                true,
+                Os::Windows
             ),
             v.join("Old Name UE_5.7")
         );
         // version must match
         assert_eq!(
-            resolve_folder(v, &folders, "Sci-Fi Crates", "5.8", None, false),
+            resolve_folder(
+                v,
+                &folders,
+                "Sci-Fi Crates",
+                "5.8",
+                None,
+                false,
+                Os::Windows
+            ),
             v.join("Sci-Fi Crates UE_5.8")
         );
     }
@@ -348,11 +360,37 @@ mod tests {
         };
         let folders = vec![lf("Pack UE_5.7"), lf("pack UE_5.7")];
         assert_eq!(
-            resolve_folder(v, &folders, "pack", "5.7", None, true),
+            resolve_folder(v, &folders, "pack", "5.7", None, true, Os::Windows),
             v.join("pack UE_5.7")
         );
         assert_eq!(
-            resolve_folder(v, &folders, "Pack", "5.7", None, true),
+            resolve_folder(v, &folders, "Pack", "5.7", None, true, Os::Windows),
+            v.join("Pack UE_5.7")
+        );
+    }
+
+    #[test]
+    fn case_variant_of_another_title_is_not_reused_on_linux() {
+        let v = Path::new("/vault");
+        let folders = vec![LocalFolder {
+            path: v.join("Pack UE_5.7"),
+            title_key: normalize("Pack"),
+            engine_version: "5.7".into(),
+            incomplete: false,
+        }];
+        // "pack" and "Pack" are two different library titles (key shared)
+        assert_eq!(
+            resolve_folder(v, &folders, "pack", "5.7", None, true, Os::Linux),
+            v.join("pack UE_5.7")
+        );
+        // the only title with that key may still use a differently-cased folder
+        assert_eq!(
+            resolve_folder(v, &folders, "pack", "5.7", None, false, Os::Linux),
+            v.join("Pack UE_5.7")
+        );
+        // Windows: one folder whatever the case
+        assert_eq!(
+            resolve_folder(v, &folders, "pack", "5.7", None, true, Os::Windows),
             v.join("Pack UE_5.7")
         );
     }
