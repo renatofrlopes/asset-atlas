@@ -17,6 +17,7 @@ Fab tab, with some additions:
   detected automatically, or you can browse for a `.uproject`). It warns when the engine versions don't
   match and never overwrites differing files without asking.
 - **Size** of each title, fetched lazily from its manifest and cached.
+- **Light and dark themes**, following the Windows "Choose your app mode" setting.
 
 Downloads land in the same `<Title> UE_<version>\Content\…` layout the launcher uses, so the
 launcher and Unreal see them as normal VaultCache entries.
