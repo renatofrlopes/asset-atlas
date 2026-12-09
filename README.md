@@ -42,6 +42,10 @@ Fab tab, with some additions:
   to a library folder you pick, at the size you choose (1K–8K; the largest available size below it if
   needed), as PNG maps with DirectX normals, FBX models or `.hdr` HDRIs. Each download gets a
   `LICENSE.txt` with a ready-to-paste credit line, and resumes if interrupted.
+- **Add free assets to Unreal, Unity or Godot projects,** with normal maps converted for each engine
+  (DirectX for Unreal, OpenGL for Unity and Godot). Files go to `Content/AssetAtlas/…` (Unreal),
+  `Assets/AssetAtlas/…` (Unity) or `assetatlas/…` (Godot), where the editor imports them as textures and
+  meshes. Assets not downloaded yet are downloaded first.
 - **Search everything at once (All tab).** One search across your Fab library, Poly Haven and ambientCG,
   matching titles, categories and tags (and Fab descriptions, ranked lower). Your Fab assets come first,
   then the free ones, each with its usual Download and Add to project buttons. Works from the saved
@@ -89,6 +93,9 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 4. For free assets, open the **Poly Haven** or **ambientCG** tab and click **Download** on a row. The first
    download asks for a library folder.
 5. To find assets for a theme across every source, open the **All** tab and type, e.g. "medieval".
+6. To put a free asset in a game project, click **Add to project** on its row and pick an Unreal, Unity or
+   Godot project (projects are found from Unreal's, Unity Hub's and Godot's recent lists, or browse for
+   one). Unreal asks before importing; Unity and Godot import when you switch back to the editor.
 
 ## Where things are stored
 
@@ -143,8 +150,10 @@ src-tauri/src/
   verify.rs          manifest-based verification
   sizes.rs           cached asset sizes
   platform.rs        where Epic/Unreal keep their files on each OS
-  projects.rs        Unreal project discovery
-  copy.rs, add.rs    "Add to project"
+  projects.rs        Unreal, Unity and Godot project discovery
+  copy.rs, add.rs    "Add to project" (Fab)
+  freecopy.rs        "Add to project" for free assets, per engine
+  normals.rs         DirectX <-> OpenGL normal-map conversion
   search.rs          combined search (All tab): matching and ranking
   sources/           free libraries: Poly Haven and ambientCG catalogs, downloads, library folder
 docs/superpowers/    design specs and implementation plans
