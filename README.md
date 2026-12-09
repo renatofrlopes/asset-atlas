@@ -26,6 +26,8 @@ projects, on Windows, macOS and Linux. It works like the launcher's Fab tab, wit
   match and never overwrites differing files without asking.
 - **Size** of each title, fetched lazily from its manifest and cached.
 - **Light and dark themes**, following your system's light/dark setting.
+- **Automatic updates.** At startup the app checks GitHub for a newer version and offers to install it
+  (from v0.2.1 on; the Linux `.deb` updates through your package manager instead).
 
 Downloads land in the same `<Title> UE_<version>\Content\…` layout the launcher uses, so the
 launcher and Unreal see them as normal VaultCache entries.
@@ -43,7 +45,8 @@ affected.
 
 ## Install
 
-Download the installer for your system from [Releases](../../releases).
+Download the installer for your system from [Releases](../../releases). The `.app.tar.gz`, `.sig` and
+`latest.json` files there are used by automatic updates; you don't need them.
 
 | System | File | Notes |
 | --- | --- | --- |
@@ -92,7 +95,13 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib   # backend tests
 1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
 2. Commit, then tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
 3. GitHub Actions (`.github/workflows/release.yml`) builds the Windows, macOS and Linux installers on
-   GitHub's machines and attaches them to a **draft** release. Check it and click **Publish**.
+   GitHub's machines, signs the update packages, and attaches everything to a **draft** release.
+   Check it and click **Publish**; installed copies see the update from then on.
+
+Update packages are signed with a private key kept in the repository secrets
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the matching public key is in
+`src-tauri/tauri.conf.json`. Keep a backup of the key: if it's lost, installed copies can no longer update
+and users have to reinstall by hand.
 
 Every push also runs the tests on all three systems (`.github/workflows/ci.yml`).
 

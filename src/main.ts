@@ -1,4 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
+import { startUpdateCheck } from "./update";
 import {
   api,
   events,
@@ -825,6 +826,7 @@ async function boot() {
     }
   });
   await events.onAuthWarning((msg) => toast(msg));
+  void startUpdateCheck({ busy: () => [...state.jobs.values()].some(isActive), toast });
   await events.onAuthError((msg) => {
     state.error = msg;
     render();

@@ -42,6 +42,18 @@
       "signingIdentity": "-"
     },
     "category": "Utility",
-    "shortDescription": "Search, download and verify your Fab library"
+    "shortDescription": "Search, download and verify your Fab library",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA3ODk4NkFCREQ5ODZCQUQKUldTdGE1amRxNGFKQjFYZS85MEN0VmlVMXo0VWVGN0lSWWxWYms0djJISXduMjdGTTlqZEtJcmcK",
+      "endpoints": [
+        "https://github.com/renatofrlopes/fab-multi-downloader/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
