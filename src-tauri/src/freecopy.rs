@@ -65,7 +65,9 @@ pub struct Action {
     pub flip: bool,
 }
 
-const MODEL_EXTS: [&str; 5] = ["fbx", "gltf", "glb", "obj", "blend"];
+/// Model files that refer to their textures by name (engines import these; `.blend` is left
+/// out: ambientCG ships one with every material).
+const MODEL_EXTS: [&str; 4] = ["fbx", "gltf", "glb", "obj"];
 
 fn split_ext(path: &str) -> (&str, &str) {
     let name_at = path.rfind('/').map_or(0, |i| i + 1);
@@ -570,6 +572,15 @@ mod tests {
                 "Rock_2K-PNG_NormalDX.png",
                 true
             )]
+        );
+    }
+
+    #[test]
+    fn ambientcg_material_with_blend_file_still_renames() {
+        let f = files(&["Rock_1K-PNG.blend", "Rock_1K-PNG_NormalGL.png"]);
+        assert_eq!(
+            plan_actions(&f, Engine::Unreal)[1],
+            act("Rock_1K-PNG_NormalGL.png", "Rock_1K-PNG_NormalDX.png", true)
         );
     }
 
