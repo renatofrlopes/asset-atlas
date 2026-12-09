@@ -1,7 +1,8 @@
 # Fab Multi-Downloader
 
-A desktop app for Windows, macOS and Linux for your [Fab](https://www.fab.com) library. It works like the Epic launcher's
-Fab tab, with some additions:
+**A Fab downloader for Unreal Engine.** Search your whole [Fab](https://www.fab.com) library, bulk-download
+assets into the Epic Games Launcher's VaultCache, verify them, and add them to your Unreal Engine 5
+projects, on Windows, macOS and Linux. It works like the launcher's Fab tab, with some additions:
 
 ![Fab Multi-Downloader showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
 
