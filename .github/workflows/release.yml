@@ -23,9 +23,9 @@ jobs:
           find_id() { gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1; }
           id=$(find_id)
           if [ -z "$id" ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "$TAG" --notes "See the README for install notes on each platform."
-            id=$(find_id)
+            # take the id from the create call: the release list can lag behind for a moment
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="$TAG" \
+              -F draft=true -f body="See the README for install notes on each platform." --jq .id)
           fi
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
