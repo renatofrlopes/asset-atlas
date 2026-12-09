@@ -249,7 +249,8 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
         assert_eq!(list[0].last_opened.as_deref(), Some("2026.12.09-00.41.53"));
         assert_eq!(list[2].engine_version, None);
         assert_eq!(list[2].last_opened, None);
-        assert_eq!(PathBuf::from(&list[1].dir), old.parent().unwrap());
+        // reported as the real on-disk folder (temp dirs may be short names or symlinks)
+        assert_eq!(PathBuf::from(&list[1].dir), on_disk(&old).unwrap().parent().unwrap());
     }
 
     #[test]
