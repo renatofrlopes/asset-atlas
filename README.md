@@ -5,6 +5,13 @@ Fab tab, with some additions:
 
 ![Fab Multi-Downloader showing a Fab library with sizes, engine versions, and Download / Add to project buttons](docs/screenshot.png)
 
+<details>
+<summary>Light theme (follows the Windows app mode)</summary>
+
+![The same library view in the light theme](docs/screenshot-light.png)
+
+</details>
+
 - **List and search** every title in your Fab library. Filter by Downloaded, Incomplete or Missing.
 - **See what's already in your VaultCache.** ✔ means downloaded and ◐ means a download was interrupted. The app
   reads the VaultCache location from the Epic Games Launcher (new and classic), or you can pick a folder yourself.
