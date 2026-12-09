@@ -69,6 +69,19 @@ impl SessionStore for KeyringStore {
 }
 
 #[cfg(test)]
+mod capture_tests {
+    #[test]
+    fn capture_script_only_trusts_epic_login_host() {
+        let s = super::CAPTURE_SCRIPT;
+        assert!(
+            !s.contains("endsWith('epicgames.com')"),
+            "matches evilepicgames.com"
+        );
+        assert!(s.contains("location.hostname !== 'www.epicgames.com'"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -127,7 +140,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 
 const CAPTURE_HOST: &str = "fabmd.localhost";
 const CAPTURE_SCRIPT: &str = r#"(function () {
-  if (!location.hostname.endsWith('epicgames.com') || !location.pathname.startsWith('/id/api/redirect')) return;
+  if (location.hostname !== 'www.epicgames.com' || !location.pathname.startsWith('/id/api/redirect')) return;
   var go = function () {
     try {
       var j = JSON.parse(document.body.innerText);

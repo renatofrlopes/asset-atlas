@@ -306,12 +306,12 @@ pub async fn get_library(
     Ok(build_items(&state, &lib))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_vault(state: State<'_, AppState>) -> Option<String> {
     effective_vault(&state).map(|p| p.display().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_vault(state: State<'_, AppState>, path: String) -> Result<(), String> {
     let mut cfg = state.config.lock().unwrap();
     cfg.vault_override = Some(PathBuf::from(path));

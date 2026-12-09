@@ -1100,7 +1100,7 @@ pub fn get_parallel(app: AppHandle) -> u8 {
         .max_concurrent_assets
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repair_asset(
     app: AppHandle,
     asset_id: String,

@@ -51,6 +51,28 @@ mod tests {
         }
     }
 
+    fn project() -> UeProject {
+        UeProject {
+            name: "Game".into(),
+            path: "P:/Game/Game.uproject".into(),
+            dir: "P:/Game".into(),
+            engine_version: Some("5.8".into()),
+            last_opened: None,
+        }
+    }
+
+    #[test]
+    fn prepare_copies_is_all_or_nothing() {
+        let items: HashMap<String, LibraryItem> = [("a".to_string(), item(&["5.7"], &[]))].into();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pref = HashMap::new();
+        let ok = prepare_copies(&items, &ids(&["a"]), &pref, &project()).unwrap();
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].1.key, "copy:a:P:/Game/Game.uproject");
+        assert_eq!(ok[0].0.engine_version, "5.7");
+        assert!(prepare_copies(&items, &ids(&["a", "zzz"]), &pref, &project()).is_err());
+    }
+
     #[test]
     fn complete_cached_folder_needs_no_fetch() {
         let d = tempfile::tempdir().unwrap();
@@ -146,6 +168,34 @@ fn job_for(item: &LibraryItem, version: &str) -> Result<DownloadJob, String> {
         engine_version: version.to_string(),
         only_files: None,
     })
+}
+
+/// Resolves every requested asset to a copy job before anything is queued, so one bad
+/// id fails the whole request instead of leaving it half-started.
+pub fn prepare_copies(
+    items: &HashMap<String, LibraryItem>,
+    asset_ids: &[String],
+    preferred: &HashMap<String, String>,
+    project: &UeProject,
+) -> Result<Vec<(DownloadJob, JobInfo)>, String> {
+    asset_ids
+        .iter()
+        .map(|id| {
+            let item = items.get(id).ok_or_else(|| format!("Unknown asset {id}"))?;
+            let selected = preferred.get(id).cloned().unwrap_or_default();
+            let (ver, _) = choose_version(item, &selected, project.engine_version.as_deref());
+            let job = job_for(item, &ver)?;
+            let info = JobInfo {
+                key: format!("copy:{}:{}", id, project.path),
+                kind: "copy",
+                target: Some(project.name.clone()),
+                asset_id: id.clone(),
+                title: item.title.clone(),
+                engine_version: ver,
+            };
+            Ok((job, info))
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -264,7 +314,7 @@ async fn run_copy_inner(
     Ok(msg)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_add_to_project(
     app: AppHandle,
     asset_ids: Vec<String>,
@@ -276,29 +326,15 @@ pub fn start_add_to_project(
     let project = project_for(&project_path)?;
     let items = items_by_id(&state)?;
     let mut rejected = Vec::new();
-    for id in asset_ids {
-        let item = items
-            .get(&id)
-            .ok_or_else(|| format!("Unknown asset {id}"))?;
-        let selected = preferred.get(&id).cloned().unwrap_or_default();
-        let (ver, _) = choose_version(item, &selected, project.engine_version.as_deref());
-        let job = job_for(item, &ver)?;
-        let info = JobInfo {
-            key: format!("copy:{}:{}", id, project.path),
-            kind: "copy",
-            target: Some(project.name.clone()),
-            asset_id: id.clone(),
-            title: item.title.clone(),
-            engine_version: ver,
-        };
-        let (h, j, i, p) = (app.clone(), job, info.clone(), project.clone());
+    for (job, info) in prepare_copies(&items, &asset_ids, &preferred, &project)? {
+        let (h, i, p) = (app.clone(), info.clone(), project.clone());
         if state
             .downloads
-            .spawn(&info.key, move |tok| run_copy(h, j, i, p, policy, tok))
+            .spawn(&info.key, move |tok| run_copy(h, job, i, p, policy, tok))
         {
             emit(&app, &info, "queued", 0, 0, 0, None);
         } else {
-            rejected.push(id);
+            rejected.push(info.asset_id);
         }
     }
     Ok(rejected)

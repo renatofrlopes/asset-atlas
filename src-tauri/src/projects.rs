@@ -115,7 +115,7 @@ pub fn discover(local_appdata: &Path, extra: &[PathBuf]) -> Vec<UeProject> {
 use crate::state::AppState;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_projects(state: State<'_, AppState>) -> Vec<UeProject> {
     let extra = state.config.lock().unwrap().extra_projects.clone();
     dirs::data_local_dir()
@@ -123,7 +123,7 @@ pub fn list_projects(state: State<'_, AppState>) -> Vec<UeProject> {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_project(state: State<'_, AppState>, path: String) -> Result<UeProject, String> {
     let p = PathBuf::from(&path);
     if p.extension()
