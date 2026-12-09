@@ -24,7 +24,10 @@ impl AppState {
             config: std::sync::Mutex::new(config),
             data_dir,
             session: Box::new(KeyringStore),
-            downloads: crate::download::DownloadManager::new(max),
+            downloads: crate::download::DownloadManager::new(
+                max,
+                tauri::async_runtime::handle().inner().clone(),
+            ),
             chunk_src: std::sync::Arc::new(crate::download::HttpChunkSource::new()),
             chunk_sem: std::sync::Arc::new(tokio::sync::Semaphore::new(
                 crate::download::CHUNK_CONCURRENCY,

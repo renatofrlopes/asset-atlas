@@ -202,14 +202,17 @@ pub async fn download_file(
 
 /// Limits how many assets download at once; jobs can be cancelled while queued or running.
 pub struct DownloadManager {
+    rt: tokio::runtime::Handle,
     sem: Arc<Semaphore>,
     max: Mutex<usize>,
     jobs: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl DownloadManager {
-    pub fn new(max: usize) -> Self {
+    /// `rt` is where jobs run, so callers don't need to be inside a runtime (sync Tauri commands aren't).
+    pub fn new(max: usize, rt: tokio::runtime::Handle) -> Self {
         DownloadManager {
+            rt,
             sem: Arc::new(Semaphore::new(max)),
             max: Mutex::new(max),
             jobs: Arc::new(Mutex::new(HashMap::new())),
@@ -232,7 +235,7 @@ impl DownloadManager {
             jobs.insert(asset_id.to_string(), tok.clone());
         }
         let (sem, jobs, id) = (self.sem.clone(), self.jobs.clone(), asset_id.to_string());
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             let _permit = tokio::select! {
                 p = sem.acquire_owned() => p.ok(),
                 _ = tok.cancelled() => None,
@@ -256,7 +259,7 @@ impl DownloadManager {
             self.sem.add_permits(n - *max);
         } else if n < *max {
             let (sem, k) = (self.sem.clone(), (*max - n) as u32);
-            tokio::spawn(async move {
+            self.rt.spawn(async move {
                 if let Ok(p) = sem.acquire_many_owned(k).await {
                     p.forget();
                 }
@@ -459,9 +462,25 @@ mod tests {
         assert!(safe_join(root, "C:/Windows/evil").is_err());
     }
 
+    #[test]
+    fn spawn_works_outside_runtime_context() {
+        // Sync Tauri commands run on the UI thread with no Tokio context entered.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let m = DownloadManager::new(1, rt.handle().clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(m.spawn("a", move |_t| async move {
+            tx.send(()).unwrap();
+        }));
+        m.set_max(2);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn respects_asset_concurrency() {
-        let m = DownloadManager::new(2);
+        let m = DownloadManager::new(2, tokio::runtime::Handle::current());
         let cur = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
         let done = Arc::new(AtomicUsize::new(0));
@@ -483,7 +502,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn cancel_queued_job_never_runs() {
-        let m = DownloadManager::new(1);
+        let m = DownloadManager::new(1, tokio::runtime::Handle::current());
         let ran = Arc::new(AtomicUsize::new(0));
         m.spawn("busy", |_t| async {
             tokio::time::sleep(Duration::from_secs(5)).await
