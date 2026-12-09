@@ -1,0 +1,86 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface AssetVersion {
+  artifactId: string;
+  engineVersions: string[];
+}
+
+export interface LibraryItem {
+  assetId: string;
+  namespace: string;
+  title: string;
+  thumbnail: string | null;
+  versions: AssetVersion[];
+  downloaded: string[];
+}
+
+export interface DownloadJob {
+  assetId: string;
+  namespace: string;
+  title: string;
+  artifactId: string;
+  engineVersion: string;
+  onlyFiles: string[] | null;
+}
+
+export type JobState =
+  | "queued"
+  | "fetchingManifest"
+  | "downloading"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export interface Progress {
+  assetId: string;
+  title: string;
+  engineVersion: string;
+  state: JobState;
+  doneBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  message: string | null;
+}
+
+export type FileStatus =
+  | { kind: "ok" }
+  | { kind: "missing" }
+  | { kind: "sizeMismatch"; expected: number; actual: number }
+  | { kind: "hashMismatch" };
+
+export interface VerifyReport {
+  folder: string;
+  total: number;
+  ok: number;
+  bad: [string, FileStatus][];
+}
+
+export const api = {
+  authStatus: () => invoke<string | null>("auth_status"),
+  openLoginWindow: () => invoke<void>("open_login_window"),
+  submitAuthCode: (code: string) => invoke<string>("submit_auth_code", { code }),
+  logout: () => invoke<void>("logout"),
+  getLibrary: (refresh: boolean) => invoke<LibraryItem[]>("get_library", { refresh }),
+  getVault: () => invoke<string | null>("get_vault"),
+  setVault: (path: string) => invoke<void>("set_vault", { path }),
+  verifyAsset: (assetId: string, engineVersion: string) =>
+    invoke<VerifyReport>("verify_asset", { assetId, engineVersion }),
+  startDownloads: (jobs: DownloadJob[]) => invoke<string[]>("start_downloads", { jobs }),
+  cancelDownload: (assetId: string) => invoke<void>("cancel_download", { assetId }),
+  setParallel: (n: number) => invoke<void>("set_parallel", { n }),
+  getParallel: () => invoke<number>("get_parallel"),
+  repairAsset: (assetId: string, engineVersion: string, files: string[]) =>
+    invoke<void>("repair_asset", { assetId, engineVersion, files }),
+};
+
+export const events = {
+  onAuthChanged: (cb: (name: string | null) => void): Promise<UnlistenFn> =>
+    listen<string | null>("auth-changed", (e) => cb(e.payload)),
+  onAuthError: (cb: (msg: string) => void): Promise<UnlistenFn> =>
+    listen<string>("auth-error", (e) => cb(e.payload)),
+  onProgress: (cb: (p: Progress) => void): Promise<UnlistenFn> =>
+    listen<Progress>("download-progress", (e) => cb(e.payload)),
+  onVerifyProgress: (cb: (p: { assetId: string; done: number; total: number }) => void): Promise<UnlistenFn> =>
+    listen("verify-progress", (e) => cb(e.payload as { assetId: string; done: number; total: number })),
+};

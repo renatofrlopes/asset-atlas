@@ -1,1 +1,535 @@
-document.getElementById("app")!.textContent = "Fab Multi-Downloader";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, events, type DownloadJob, type LibraryItem, type Progress, type VerifyReport } from "./api";
+
+type Filter = "all" | "downloaded" | "missing";
+const PAGE = 200;
+
+const state = {
+  user: null as string | null,
+  items: [] as LibraryItem[],
+  search: "",
+  filter: "all" as Filter,
+  selected: new Set<string>(),
+  versionChoice: new Map<string, string>(),
+  jobs: new Map<string, Progress>(),
+  verifying: new Map<string, string>(),
+  limit: PAGE,
+  vault: null as string | null,
+  loading: false,
+  error: null as string | null,
+};
+
+const app = document.getElementById("app")!;
+
+// ───────────── helpers ─────────────
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {},
+  ...children: (Node | string | null | false)[]
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  for (const c of children) if (c !== null && c !== false) e.append(c);
+  return e;
+}
+
+const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+function fmtBytes(n: number): string {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+const verKey = (v: string) => v.split(".").map((p) => parseInt(p, 10) || 0);
+const cmpVer = (a: string, b: string) => {
+  const [x, y] = [verKey(a), verKey(b)];
+  return (x[0] - y[0]) || ((x[1] ?? 0) - (y[1] ?? 0));
+};
+
+function allVersions(item: LibraryItem): string[] {
+  const s = new Set(item.versions.flatMap((v) => v.engineVersions));
+  return [...s].sort(cmpVer).reverse();
+}
+
+function chosenVersion(item: LibraryItem): string | null {
+  const c = state.versionChoice.get(item.assetId);
+  if (c) return c;
+  if (item.downloaded.length) return item.downloaded[item.downloaded.length - 1];
+  return allVersions(item)[0] ?? null;
+}
+
+function jobFor(item: LibraryItem): DownloadJob | null {
+  const ver = chosenVersion(item);
+  if (!ver) return null;
+  const v = item.versions.find((x) => x.engineVersions.includes(ver));
+  if (!v) return null;
+  return {
+    assetId: item.assetId,
+    namespace: item.namespace,
+    title: item.title,
+    artifactId: v.artifactId,
+    engineVersion: ver,
+    onlyFiles: null,
+  };
+}
+
+function visibleItems(): LibraryItem[] {
+  const q = normalize(state.search);
+  return state.items.filter((i) => {
+    if (q && !normalize(i.title).includes(q)) return false;
+    if (state.filter === "downloaded") return i.downloaded.length > 0;
+    if (state.filter === "missing") return i.downloaded.length === 0;
+    return true;
+  });
+}
+
+const isActive = (p?: Progress) =>
+  !!p && (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading");
+
+// ───────────── actions ─────────────
+
+async function loadLibrary(refresh: boolean) {
+  state.loading = true;
+  state.error = null;
+  render();
+  try {
+    state.items = await api.getLibrary(refresh);
+    if (!refresh && state.items.length === 0) state.items = await api.getLibrary(true);
+  } catch (e) {
+    state.error = String(e);
+    if (String(e).includes("Not logged in")) {
+      state.user = null;
+    }
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+async function download(items: LibraryItem[]) {
+  const jobs = items.map(jobFor).filter((j): j is DownloadJob => j !== null);
+  if (!jobs.length) return;
+  const rejected = await api.startDownloads(jobs);
+  if (rejected.length) toast(`${rejected.length} already in the queue.`);
+  state.selected.clear();
+  render();
+}
+
+async function verify(item: LibraryItem) {
+  const ver = chosenVersion(item);
+  if (!ver) return;
+  state.verifying.set(item.assetId, "starting…");
+  renderTable();
+  try {
+    const report = await api.verifyAsset(item.assetId, ver);
+    showReport(item, ver, report);
+  } catch (e) {
+    toast(`Verify failed: ${e}`);
+  } finally {
+    state.verifying.delete(item.assetId);
+    renderTable();
+  }
+}
+
+async function chooseVault() {
+  const dir = await open({ directory: true, title: "Choose your VaultCache folder" });
+  if (typeof dir === "string") {
+    await api.setVault(dir);
+    state.vault = dir;
+    await loadLibrary(false);
+  }
+}
+
+function toast(msg: string) {
+  const t = el("div", { className: "toast", textContent: msg });
+  document.body.append(t);
+  setTimeout(() => t.remove(), 5000);
+}
+
+// ───────────── views ─────────────
+
+function renderLogin() {
+  const codeInput = el("input", { placeholder: "Paste authorization code or the JSON page", className: "code-input" });
+  const err = el("p", { className: "error", textContent: state.error ?? "" });
+  const submit = el("button", {
+    textContent: "Use code",
+    onclick: async () => {
+      try {
+        state.user = await api.submitAuthCode(codeInput.value);
+        state.error = null;
+        await startMain();
+      } catch (e) {
+        err.textContent = String(e);
+      }
+    },
+  });
+  app.replaceChildren(
+    el(
+      "div",
+      { className: "login" },
+      el("h1", { textContent: "Fab Multi-Downloader" }),
+      el("p", { textContent: "Sign in with your Epic Games account to see your Fab library." }),
+      el("button", { className: "primary big", textContent: "Sign in with Epic", onclick: () => api.openLoginWindow() }),
+      el(
+        "details",
+        {},
+        el("summary", { textContent: "Login window not working? Paste a code instead" }),
+        el(
+          "p",
+          { className: "hint" },
+          "Open ",
+          el("code", { textContent: "epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code" }),
+          " in your browser while signed in, and paste the authorizationCode value here.",
+        ),
+        el("div", { className: "row" }, codeInput, submit),
+      ),
+      err,
+    ),
+  );
+}
+
+let tableHost: HTMLElement;
+let queueHost: HTMLElement;
+let countLabel: HTMLElement;
+let selButton: HTMLButtonElement;
+
+function render() {
+  if (!state.user) return renderLogin();
+  const search = el("input", {
+    type: "search",
+    placeholder: "Search your library by title…",
+    value: state.search,
+    className: "search",
+  });
+  let t: number | undefined;
+  search.oninput = () => {
+    clearTimeout(t);
+    t = window.setTimeout(() => {
+      state.search = search.value;
+      state.limit = PAGE;
+      renderTable();
+    }, 100);
+  };
+  const chips = (["all", "downloaded", "missing"] as Filter[]).map((f) =>
+    el("button", {
+      className: `chip ${state.filter === f ? "on" : ""}`,
+      textContent: f[0].toUpperCase() + f.slice(1),
+      onclick: () => {
+        state.filter = f;
+        state.limit = PAGE;
+        render();
+      },
+    }),
+  );
+  countLabel = el("span", { className: "count" });
+  const parallel = el("select", { className: "parallel" });
+  for (let i = 1; i <= 8; i++) parallel.append(el("option", { value: String(i), textContent: String(i) }));
+  api.getParallel().then((n) => (parallel.value = String(n)));
+  parallel.onchange = () => api.setParallel(Number(parallel.value));
+  selButton = el("button", {
+    className: "primary",
+    onclick: () => download(state.items.filter((i) => state.selected.has(i.assetId))),
+  });
+
+  tableHost = el("div", { className: "table-host" });
+  queueHost = el("div", { className: "queue" });
+
+  app.replaceChildren(
+    el(
+      "header",
+      {},
+      el(
+        "div",
+        { className: "vault" },
+        el("span", { className: "label", textContent: "VaultCache" }),
+        el("span", { className: "path", textContent: state.vault ?? "not found — choose a folder" }),
+        el("button", { textContent: "Change", onclick: chooseVault }),
+      ),
+      el(
+        "div",
+        { className: "user" },
+        el("button", { textContent: state.loading ? "Loading…" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
+        el("span", { textContent: state.user }),
+        el("button", {
+          textContent: "Log out",
+          onclick: async () => {
+            await api.logout();
+            state.user = null;
+            render();
+          },
+        }),
+      ),
+    ),
+    el("div", { className: "toolbar" }, search, ...chips, countLabel),
+    state.error ? el("div", { className: "banner error", textContent: state.error }) : "",
+    tableHost,
+    el(
+      "footer",
+      {},
+      selButton,
+      el("label", { className: "parallel-label" }, "Parallel downloads ", parallel),
+    ),
+    queueHost,
+  );
+  renderTable();
+  renderQueue();
+  search.focus();
+}
+
+function renderTable() {
+  if (!tableHost) return;
+  const items = visibleItems();
+  countLabel.textContent = `${items.length} of ${state.items.length} titles`;
+  selButton.textContent = `Download selected (${state.selected.size})`;
+  selButton.disabled = state.selected.size === 0;
+
+  if (state.loading && !state.items.length) {
+    tableHost.replaceChildren(el("p", { className: "empty", textContent: "Loading your Fab library…" }));
+    return;
+  }
+  if (!items.length) {
+    tableHost.replaceChildren(el("p", { className: "empty", textContent: "No titles match." }));
+    return;
+  }
+
+  const allBox = el("input", { type: "checkbox", title: "Select all visible missing titles" });
+  allBox.onchange = () => {
+    for (const i of items) {
+      if (allBox.checked && i.downloaded.length === 0) state.selected.add(i.assetId);
+      else if (!allBox.checked) state.selected.delete(i.assetId);
+    }
+    renderTable();
+  };
+  const head = el(
+    "tr",
+    {},
+    el("th", {}, allBox),
+    el("th", { textContent: "✔", title: "Downloaded" }),
+    el("th", {}),
+    el("th", { textContent: "Title" }),
+    el("th", { textContent: "UE" }),
+    el("th", { textContent: "" }),
+  );
+  const body = el("tbody");
+  for (const item of items.slice(0, state.limit)) body.append(row(item));
+  const table = el("table", {}, el("thead", {}, head), body);
+  const more =
+    items.length > state.limit
+      ? el("button", {
+          className: "more",
+          textContent: `Show more (${items.length - state.limit} remaining)`,
+          onclick: () => {
+            state.limit += PAGE;
+            renderTable();
+          },
+        })
+      : null;
+  tableHost.replaceChildren(table, ...(more ? [more] : []));
+}
+
+function row(item: LibraryItem): HTMLTableRowElement {
+  const box = el("input", { type: "checkbox", checked: state.selected.has(item.assetId) });
+  box.onchange = () => {
+    box.checked ? state.selected.add(item.assetId) : state.selected.delete(item.assetId);
+    renderTable();
+  };
+  const ver = chosenVersion(item);
+  const select = el("select");
+  for (const v of allVersions(item)) {
+    const mark = item.downloaded.includes(v) ? " ✔" : "";
+    select.append(el("option", { value: v, textContent: v + mark, selected: v === ver }));
+  }
+  select.onchange = () => {
+    state.versionChoice.set(item.assetId, select.value);
+    renderTable();
+  };
+  const isDownloaded = ver !== null && item.downloaded.includes(ver);
+  const job = state.jobs.get(item.assetId);
+  const verifying = state.verifying.get(item.assetId);
+  let actions: Node;
+  if (isActive(job)) {
+    actions = el("span", { className: "muted", textContent: "In queue" });
+  } else if (verifying) {
+    actions = el("span", { className: "muted", textContent: `Verifying ${verifying}` });
+  } else {
+    actions = el(
+      "div",
+      { className: "actions" },
+      isDownloaded ? el("button", { textContent: "Verify", onclick: () => verify(item) }) : null,
+      el("button", {
+        className: isDownloaded ? "" : "primary",
+        textContent: isDownloaded ? "Re-download" : "Download",
+        disabled: ver === null,
+        onclick: () => download([item]),
+      }),
+    );
+  }
+  const thumb = item.thumbnail
+    ? el("img", { src: item.thumbnail, loading: "lazy", className: "thumb", alt: "" })
+    : el("div", { className: "thumb" });
+  return el(
+    "tr",
+    { className: item.downloaded.length ? "have" : "" },
+    el("td", {}, box),
+    el("td", {
+      className: "check",
+      textContent: item.downloaded.length ? "✔" : "",
+      title: item.downloaded.length ? `Downloaded: UE ${item.downloaded.join(", ")}` : "",
+    }),
+    el("td", {}, thumb),
+    el("td", { className: "title", textContent: item.title }),
+    el("td", {}, select),
+    el("td", {}, actions),
+  );
+}
+
+const STATE_TEXT: Record<string, string> = {
+  queued: "Queued",
+  fetchingManifest: "Fetching manifest…",
+  downloading: "Downloading",
+  done: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+function renderQueue() {
+  if (!queueHost) return;
+  const jobs = [...state.jobs.values()];
+  if (!jobs.length) {
+    queueHost.replaceChildren();
+    return;
+  }
+  const clear = el("button", {
+    textContent: "Clear finished",
+    onclick: () => {
+      for (const [k, v] of state.jobs) if (!isActive(v)) state.jobs.delete(k);
+      renderQueue();
+    },
+  });
+  queueHost.replaceChildren(
+    el("div", { className: "queue-head" }, el("strong", { textContent: "Downloads" }), clear),
+    ...jobs.map((p) => {
+      const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
+      const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
+      const info =
+        p.state === "downloading"
+          ? `${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
+          : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
+      const item = state.items.find((i) => i.assetId === p.assetId);
+      const btn = isActive(p)
+        ? el("button", { textContent: "Cancel", onclick: () => api.cancelDownload(p.assetId) })
+        : p.state === "failed" || p.state === "cancelled"
+          ? el("button", {
+              textContent: "Retry",
+              onclick: () => item && download([item]),
+            })
+          : null;
+      return el(
+        "div",
+        { className: `job ${p.state}` },
+        el("span", { className: "job-title", textContent: `${p.title} (UE ${p.engineVersion})` }),
+        bar,
+        el("span", { className: "job-info", textContent: info }),
+        btn,
+      );
+    }),
+  );
+}
+
+function showReport(item: LibraryItem, ver: string, r: VerifyReport) {
+  const dlg = el("dialog", { className: "report" });
+  const describe = (s: VerifyReport["bad"][number][1]) =>
+    s.kind === "missing"
+      ? "missing"
+      : s.kind === "sizeMismatch"
+        ? `wrong size (${fmtBytes(s.actual)} of ${fmtBytes(s.expected)})`
+        : s.kind === "hashMismatch"
+          ? "corrupt (hash mismatch)"
+          : "ok";
+  const ok = r.bad.length === 0;
+  dlg.append(
+    el("h2", { textContent: `${item.title} — UE ${ver}` }),
+    el("p", { className: "muted", textContent: r.folder }),
+    el("p", {
+      className: ok ? "good" : "error",
+      textContent: ok ? `All ${r.total} files OK.` : `${r.bad.length} of ${r.total} files have problems.`,
+    }),
+    ok
+      ? ""
+      : el(
+          "ul",
+          { className: "bad-list" },
+          ...r.bad.slice(0, 500).map(([path, s]) => el("li", { textContent: `${path} — ${describe(s)}` })),
+        ),
+    el(
+      "div",
+      { className: "row end" },
+      ok
+        ? ""
+        : el("button", {
+            className: "primary",
+            textContent: `Repair ${r.bad.length} file(s)`,
+            onclick: async () => {
+              try {
+                await api.repairAsset(item.assetId, ver, r.bad.map(([p]) => p));
+              } catch (e) {
+                toast(String(e));
+              }
+              dlg.close();
+            },
+          }),
+      el("button", { textContent: "Close", onclick: () => dlg.close() }),
+    ),
+  );
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// ───────────── boot ─────────────
+
+async function startMain() {
+  state.vault = await api.getVault();
+  render();
+  await loadLibrary(false);
+}
+
+async function boot() {
+  await events.onAuthChanged(async (name) => {
+    state.user = name;
+    if (name) await startMain();
+    else render();
+  });
+  await events.onAuthError((msg) => {
+    state.error = msg;
+    render();
+  });
+  await events.onProgress((p) => {
+    state.jobs.set(p.assetId, p);
+    renderQueue();
+    if (p.state === "queued" || p.state === "done" || p.state === "failed" || p.state === "cancelled") {
+      if (p.state === "done") loadLibrary(false);
+      else renderTable();
+    }
+  });
+  await events.onVerifyProgress((p) => {
+    state.verifying.set(p.assetId, `${p.done}/${p.total}`);
+    renderTable();
+  });
+  app.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
+  try {
+    state.user = await api.authStatus();
+  } catch (e) {
+    state.error = String(e);
+  }
+  if (state.user) await startMain();
+  else render();
+}
+
+boot();
