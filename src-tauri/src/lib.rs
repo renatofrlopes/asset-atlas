@@ -4,6 +4,7 @@ pub mod config;
 pub mod copy;
 pub mod download;
 pub mod error;
+pub mod freecopy;
 pub mod index;
 pub mod library;
 pub mod manifest;
