@@ -8,6 +8,12 @@ pub struct Config {
     pub vault_override: Option<PathBuf>,
     pub max_concurrent_assets: u8,
     pub extra_projects: Vec<PathBuf>,
+    /// Folder for free-library downloads (asked on the first download).
+    pub free_library: Option<PathBuf>,
+    /// Size picked in the free-library tabs (1K/2K/4K/8K).
+    pub free_size: String,
+    /// Tab shown at startup: "fab" or a library key.
+    pub last_tab: String,
 }
 
 impl Default for Config {
@@ -16,6 +22,9 @@ impl Default for Config {
             vault_override: None,
             max_concurrent_assets: 3,
             extra_projects: vec![],
+            free_library: None,
+            free_size: "2K".into(),
+            last_tab: "fab".into(),
         }
     }
 }
@@ -60,10 +69,24 @@ mod tests {
             vault_override: Some(PathBuf::from("X:\\v")),
             max_concurrent_assets: 5,
             extra_projects: vec![PathBuf::from("E:\\P\\P.uproject")],
+            free_library: Some(PathBuf::from("D:\\Free")),
+            free_size: "4K".into(),
+            last_tab: "polyhaven".into(),
         };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
         std::fs::write(d.path().join("config.json"), "{not json").unwrap();
         assert_eq!(Config::load(d.path()), Config::default());
+    }
+
+    #[test]
+    fn old_config_gets_free_library_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("config.json"), r#"{"maxConcurrentAssets":4}"#).unwrap();
+        let c = Config::load(d.path());
+        assert_eq!(c.max_concurrent_assets, 4);
+        assert_eq!(c.free_library, None);
+        assert_eq!(c.free_size, "2K");
+        assert_eq!(c.last_tab, "fab");
     }
 }
