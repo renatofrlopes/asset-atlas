@@ -116,9 +116,11 @@ footer {
 }
 .parallel-label { color: var(--muted); }
 
-.queue { background: var(--panel); border-top: 1px solid var(--line); flex-shrink: 0; }
-/* three job rows visible, the rest scroll */
-.queue-list { max-height: calc(3 * 41px); overflow-y: auto; }
+.queue { background: var(--panel); border-top: 1px solid var(--line); flex-shrink: 0; position: relative; }
+/* three job rows by default; the grip stretches it up to half the window */
+.queue-list { max-height: min(var(--queue-h, calc(3 * 41px)), calc(50vh - 40px)); overflow-y: auto; }
+.queue-grip { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 1; }
+.queue-grip:hover, .queue-grip:active { background: var(--accent); opacity: 0.4; }
 .queue:empty { display: none; }
 .queue-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; }
 .job { display: grid; grid-template-columns: minmax(200px, 2fr) 1fr minmax(220px, 2fr) auto; gap: 12px; align-items: center; padding: 4px 16px; height: 41px; border-top: 1px solid var(--line); }
