@@ -1,9 +1,10 @@
 pub mod auth;
 pub mod config;
+pub mod download;
 pub mod error;
+pub mod index;
 pub mod library;
 pub mod manifest;
-pub mod index;
 pub mod state;
 pub mod vault;
 pub mod verify;
@@ -21,6 +22,11 @@ pub fn run() {
             library::get_vault,
             library::set_vault,
             verify::verify_asset,
+            download::start_downloads,
+            download::cancel_download,
+            download::set_parallel,
+            download::get_parallel,
+            download::repair_asset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

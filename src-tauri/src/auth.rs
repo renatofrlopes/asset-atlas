@@ -21,7 +21,12 @@ pub fn extract_auth_code(body: &str) -> Option<String> {
 
 /// Serializes only what is needed to resume a session via refresh token.
 pub fn slim_session(u: &UserData) -> String {
-    const KEEP: [&str; 4] = ["refresh_token", "refresh_expires_at", "account_id", "displayName"];
+    const KEEP: [&str; 4] = [
+        "refresh_token",
+        "refresh_expires_at",
+        "account_id",
+        "displayName",
+    ];
     let mut v = serde_json::to_value(u).unwrap_or_default();
     if let Some(obj) = v.as_object_mut() {
         obj.retain(|k, val| KEEP.contains(&k.as_str()) && !val.is_null());
@@ -44,13 +49,16 @@ pub struct KeyringStore;
 
 impl SessionStore for KeyringStore {
     fn load(&self) -> Option<String> {
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).ok()?.get_password().ok()
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+            .ok()?
+            .get_password()
+            .ok()
     }
     fn save(&self, json: &str) {
-        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
-            if let Err(err) = e.set_password(json) {
-                log::error!("failed to store session: {err}");
-            }
+        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+            && let Err(err) = e.set_password(json)
+        {
+            log::error!("failed to store session: {err}");
         }
     }
     fn clear(&self) {
@@ -74,7 +82,10 @@ mod tests {
 
     #[test]
     fn extract_code_rejects_null() {
-        assert_eq!(extract_auth_code(r#"{"redirectUrl":"x","authorizationCode":null}"#), None);
+        assert_eq!(
+            extract_auth_code(r#"{"redirectUrl":"x","authorizationCode":null}"#),
+            None
+        );
         assert_eq!(extract_auth_code("hello"), None);
     }
 
@@ -163,7 +174,9 @@ pub async fn complete_login(app: &AppHandle, code: String) -> Result<String, Str
             let _ = app.emit("auth-changed", Some(name.clone()));
             Ok(name)
         }
-        Ok(false) => Err("Epic rejected the authorization code. Codes expire quickly; get a new one.".into()),
+        Ok(false) => {
+            Err("Epic rejected the authorization code. Codes expire quickly; get a new one.".into())
+        }
         Err(e) => Err(format!("Login failed: {e}")),
     }
 }
@@ -181,32 +194,39 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let handle = app.clone();
-    WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(LOGIN_URL.parse().unwrap()))
-        .title("Sign in to Epic Games")
-        .inner_size(520.0, 760.0)
-        .initialization_script(CAPTURE_SCRIPT)
-        .on_navigation(move |url| {
-            if url.host_str() != Some(CAPTURE_HOST) {
-                return true;
+    WebviewWindowBuilder::new(
+        &app,
+        "epic-login",
+        WebviewUrl::External(LOGIN_URL.parse().unwrap()),
+    )
+    .title("Sign in to Epic Games")
+    .inner_size(520.0, 760.0)
+    .initialization_script(CAPTURE_SCRIPT)
+    .on_navigation(move |url| {
+        if url.host_str() != Some(CAPTURE_HOST) {
+            return true;
+        }
+        let code = url
+            .query_pairs()
+            .find(|(k, _)| k == "c")
+            .map(|(_, v)| v.to_string());
+        let h = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(w) = h.get_webview_window("epic-login") {
+                let _ = w.close();
             }
-            let code = url.query_pairs().find(|(k, _)| k == "c").map(|(_, v)| v.to_string());
-            let h = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Some(w) = h.get_webview_window("epic-login") {
-                    let _ = w.close();
-                }
-                let res = match code {
-                    Some(c) => complete_login(&h, c).await.map(|_| ()),
-                    None => Err("No authorization code found.".into()),
-                };
-                if let Err(e) = res {
-                    let _ = h.emit("auth-error", e);
-                }
-            });
-            false
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
+            let res = match code {
+                Some(c) => complete_login(&h, c).await.map(|_| ()),
+                None => Err("No authorization code found.".into()),
+            };
+            if let Err(e) = res {
+                let _ = h.emit("auth-error", e);
+            }
+        });
+        false
+    })
+    .build()
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -221,12 +241,17 @@ pub async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
 }
 
 /// Makes sure the access token is valid, refreshing it if needed.
-pub async fn ensure_session(state: &AppState, egs: &mut egs_api::EpicGames) -> Result<String, crate::error::AppError> {
+pub async fn ensure_session(
+    state: &AppState,
+    egs: &mut egs_api::EpicGames,
+) -> Result<String, crate::error::AppError> {
     if !egs.is_logged_in() {
         if !egs.login().await {
             return Err(crate::error::AppError::NotLoggedIn);
         }
         state.session.save(&slim_session(&egs.user_details()));
     }
-    egs.user_details().account_id.ok_or(crate::error::AppError::NotLoggedIn)
+    egs.user_details()
+        .account_id
+        .ok_or(crate::error::AppError::NotLoggedIn)
 }

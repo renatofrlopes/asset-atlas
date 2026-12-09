@@ -26,14 +26,25 @@ fn strip_ue(v: &str) -> String {
     v.strip_prefix("UE_").unwrap_or(v).to_string()
 }
 
-pub fn to_library_items(lib: &FabLibrary, local: &[LocalFolder], index: &DownloadIndex) -> Vec<LibraryItem> {
+pub fn to_library_items(
+    lib: &FabLibrary,
+    local: &[LocalFolder],
+    index: &DownloadIndex,
+) -> Vec<LibraryItem> {
     let mut items: Vec<LibraryItem> = lib
         .results
         .iter()
         .map(|a| {
-            let mut downloaded: Vec<String> = match_local(&a.title, local).iter().map(|f| f.engine_version.clone()).collect();
+            let mut downloaded: Vec<String> = match_local(&a.title, local)
+                .iter()
+                .map(|f| f.engine_version.clone())
+                .collect();
             if let Some(e) = index.0.get(&a.asset_id) {
-                let present = local.iter().any(|f| f.path.file_name().is_some_and(|n| n.to_string_lossy() == e.folder));
+                let present = local.iter().any(|f| {
+                    f.path
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy() == e.folder)
+                });
                 if present {
                     downloaded.push(e.engine_version.clone());
                 }
@@ -76,11 +87,16 @@ pub fn version_key(v: &str) -> (u32, u32) {
 pub fn newest_engine(item: &LibraryItem) -> Option<(String, String)> {
     item.versions
         .iter()
-        .flat_map(|v| v.engine_versions.iter().map(move |e| (v.artifact_id.clone(), e.clone())))
+        .flat_map(|v| {
+            v.engine_versions
+                .iter()
+                .map(move |e| (v.artifact_id.clone(), e.clone()))
+        })
         .max_by_key(|(_, e)| version_key(e))
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
     use egs_api::api::types::fab_library::{FabAsset, Image, ProjectVersion};
@@ -92,8 +108,16 @@ mod tests {
         a.asset_namespace = "ns".into();
         a.title = "Junk Cars".into();
         a.images = vec![
-            Image { type_field: "Featured".into(), url: "f.png".into(), ..Default::default() },
-            Image { type_field: "Thumbnail".into(), url: "t.png".into(), ..Default::default() },
+            Image {
+                type_field: "Featured".into(),
+                url: "f.png".into(),
+                ..Default::default()
+            },
+            Image {
+                type_field: "Thumbnail".into(),
+                url: "t.png".into(),
+                ..Default::default()
+            },
         ];
         a.project_versions = vec![ProjectVersion {
             artifact_id: "art1".into(),
@@ -103,17 +127,27 @@ mod tests {
         let mut b = FabAsset::default();
         b.asset_id = "id2".into();
         b.title = "alpha pack".into();
-        FabLibrary { results: vec![a, b], ..Default::default() }
+        FabLibrary {
+            results: vec![a, b],
+            ..Default::default()
+        }
     }
 
     #[test]
     fn maps_library_and_marks_downloaded() {
-        let local = vec![LocalFolder { path: PathBuf::from("x"), title_key: "junkcars".into(), engine_version: "5.6".into() }];
+        let local = vec![LocalFolder {
+            path: PathBuf::from("x"),
+            title_key: "junkcars".into(),
+            engine_version: "5.6".into(),
+        }];
         let items = to_library_items(&lib(), &local, &DownloadIndex::default());
         assert_eq!(items[0].title, "alpha pack");
         let j = &items[1];
         assert_eq!(j.downloaded, vec!["5.6".to_string()]);
-        assert_eq!(j.versions[0].engine_versions, vec!["5.6".to_string(), "5.7".to_string()]);
+        assert_eq!(
+            j.versions[0].engine_versions,
+            vec!["5.6".to_string(), "5.7".to_string()]
+        );
         assert_eq!(j.thumbnail.as_deref(), Some("t.png"));
         assert!(items[0].downloaded.is_empty());
     }
@@ -126,8 +160,14 @@ mod tests {
             title: "t".into(),
             thumbnail: None,
             versions: vec![
-                AssetVersion { artifact_id: "A".into(), engine_versions: vec!["5.9".into()] },
-                AssetVersion { artifact_id: "B".into(), engine_versions: vec!["5.10".into(), "5.2".into()] },
+                AssetVersion {
+                    artifact_id: "A".into(),
+                    engine_versions: vec!["5.9".into()],
+                },
+                AssetVersion {
+                    artifact_id: "B".into(),
+                    engine_versions: vec!["5.10".into(), "5.2".into()],
+                },
             ],
             downloaded: vec![],
         };
@@ -156,21 +196,43 @@ pub fn load_cached_library(state: &AppState) -> Option<FabLibrary> {
 }
 
 pub fn build_items(state: &AppState, lib: &FabLibrary) -> Vec<LibraryItem> {
-    let local = effective_vault(state).map(|v| scan_vault(&v)).unwrap_or_default();
+    let local = effective_vault(state)
+        .map(|v| scan_vault(&v))
+        .unwrap_or_default();
     to_library_items(lib, &local, &DownloadIndex::load(&state.data_dir))
 }
 
+/// Existing local folder for this title+version, or the launcher-style folder to create.
+pub fn target_folder(
+    state: &AppState,
+    title: &str,
+    engine_version: &str,
+) -> Result<PathBuf, String> {
+    let vault = effective_vault(state).ok_or("VaultCache folder is not set.")?;
+    let folders = scan_vault(&vault);
+    Ok(match_local(title, &folders)
+        .into_iter()
+        .find(|f| f.engine_version == engine_version)
+        .map(|f| f.path.clone())
+        .unwrap_or_else(|| vault.join(crate::vault::folder_name(title, engine_version))))
+}
+
 #[tauri::command]
-pub async fn get_library(state: State<'_, AppState>, refresh: bool) -> Result<Vec<LibraryItem>, String> {
-    if !refresh {
-        if let Some(lib) = load_cached_library(&state) {
-            return Ok(build_items(&state, &lib));
-        }
+pub async fn get_library(
+    state: State<'_, AppState>,
+    refresh: bool,
+) -> Result<Vec<LibraryItem>, String> {
+    if !refresh && let Some(lib) = load_cached_library(&state) {
+        return Ok(build_items(&state, &lib));
     }
     let lib = {
         let mut egs = state.egs.lock().await;
-        let account = crate::auth::ensure_session(&state, &mut egs).await.map_err(|e| e.to_string())?;
-        egs.try_fab_library_items(account).await.map_err(|e| format!("Could not load the Fab library: {e}"))?
+        let account = crate::auth::ensure_session(&state, &mut egs)
+            .await
+            .map_err(|e| e.to_string())?;
+        egs.try_fab_library_items(account)
+            .await
+            .map_err(|e| format!("Could not load the Fab library: {e}"))?
     };
     let _ = crate::config::write_json(&state.data_dir, "library.json", &lib);
     Ok(build_items(&state, &lib))

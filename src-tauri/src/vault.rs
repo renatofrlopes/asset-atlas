@@ -13,14 +13,19 @@ pub fn detect_vault(local_appdata: &Path) -> Option<PathBuf> {
 }
 
 fn non_empty(s: Option<&str>) -> Option<PathBuf> {
-    s.map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+    s.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 fn eglv2_vault(local_appdata: &Path) -> Option<PathBuf> {
     let p = local_appdata.join("com.epicgames.eglv2/fab/fab-settings.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-    non_empty(v.pointer("/pluginOverrides/diskExport/customExportLocation").and_then(|x| x.as_str()))
-        .or_else(|| non_empty(v.get("downloadLocation").and_then(|x| x.as_str())))
+    non_empty(
+        v.pointer("/pluginOverrides/diskExport/customExportLocation")
+            .and_then(|x| x.as_str()),
+    )
+    .or_else(|| non_empty(v.get("downloadLocation").and_then(|x| x.as_str())))
 }
 
 fn classic_vault(local_appdata: &Path) -> Option<PathBuf> {
@@ -33,14 +38,15 @@ fn classic_vault(local_appdata: &Path) -> Option<PathBuf> {
         .collect();
     dirs.sort();
     for d in dirs {
-        let Ok(text) = std::fs::read_to_string(d.join("GameUserSettings.ini")) else { continue };
+        let Ok(text) = std::fs::read_to_string(d.join("GameUserSettings.ini")) else {
+            continue;
+        };
         for line in text.lines() {
-            if let Some((k, val)) = line.split_once('=') {
-                if k.trim().eq_ignore_ascii_case("VaultCacheLocation") {
-                    if let Some(p) = non_empty(Some(val)) {
-                        return Some(p);
-                    }
-                }
+            if let Some((k, val)) = line.split_once('=')
+                && k.trim().eq_ignore_ascii_case("VaultCacheLocation")
+                && let Some(p) = non_empty(Some(val))
+            {
+                return Some(p);
             }
         }
     }
@@ -50,7 +56,13 @@ fn classic_vault(local_appdata: &Path) -> Option<PathBuf> {
 pub fn sanitize_title(title: &str) -> String {
     let s: String = title
         .chars()
-        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     s.trim_end_matches(['.', ' ']).to_string()
 }
@@ -61,7 +73,10 @@ pub fn folder_name(title: &str, engine_version: &str) -> String {
 }
 
 pub fn normalize(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Splits "Title UE_5.7" into ("Title", "5.7").
@@ -73,13 +88,19 @@ fn split_folder(name: &str) -> Option<(&str, &str)> {
 }
 
 pub fn scan_vault(vault: &Path) -> Vec<LocalFolder> {
-    let Ok(rd) = std::fs::read_dir(vault) else { return vec![] };
+    let Ok(rd) = std::fs::read_dir(vault) else {
+        return vec![];
+    };
     rd.flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             let (title, ver) = split_folder(&name)?;
-            Some(LocalFolder { path: e.path(), title_key: normalize(title), engine_version: ver.to_string() })
+            Some(LocalFolder {
+                path: e.path(),
+                title_key: normalize(title),
+                engine_version: ver.to_string(),
+            })
         })
         .collect()
 }
@@ -124,7 +145,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(detect_vault(d.path()), None);
         write(
-            &d.path().join("EpicGamesLauncher/Saved/Config/Windows/GameUserSettings.ini"),
+            &d.path()
+                .join("EpicGamesLauncher/Saved/Config/Windows/GameUserSettings.ini"),
             "[Launcher]\r\nDefaultAppInstallLocation=C:\\X\r\nVaultCacheLocation=E:\\Vault\r\n",
         );
         assert_eq!(detect_vault(d.path()), Some(PathBuf::from("E:\\Vault")));

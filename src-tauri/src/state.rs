@@ -8,16 +8,34 @@ pub struct AppState {
     pub config: std::sync::Mutex<Config>,
     pub data_dir: PathBuf,
     pub session: Box<dyn SessionStore>,
+    pub downloads: crate::download::DownloadManager,
+    pub chunk_src: std::sync::Arc<dyn crate::download::ChunkSource>,
+    pub chunk_sem: std::sync::Arc<tokio::sync::Semaphore>,
+    pub index_lock: std::sync::Mutex<()>,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let data_dir = app_data_dir();
+        let config = Config::load(&data_dir);
+        let max = config.max_concurrent_assets.clamp(1, 8) as usize;
         AppState {
             egs: tokio::sync::Mutex::new(egs_api::EpicGames::new()),
-            config: std::sync::Mutex::new(Config::load(&data_dir)),
+            config: std::sync::Mutex::new(config),
             data_dir,
             session: Box::new(KeyringStore),
+            downloads: crate::download::DownloadManager::new(max),
+            chunk_src: std::sync::Arc::new(crate::download::HttpChunkSource::new()),
+            chunk_sem: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                crate::download::CHUNK_CONCURRENCY,
+            )),
+            index_lock: std::sync::Mutex::new(()),
         }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
     }
 }

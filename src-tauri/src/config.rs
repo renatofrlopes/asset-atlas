@@ -11,7 +11,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { vault_override: None, max_concurrent_assets: 3 }
+        Config {
+            vault_override: None,
+            max_concurrent_assets: 3,
+        }
     }
 }
 
@@ -28,7 +31,9 @@ impl Config {
 }
 
 pub fn app_data_dir() -> PathBuf {
-    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("fab-multi-downloader");
+    let d = dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("fab-multi-downloader");
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -49,7 +54,10 @@ mod tests {
     fn config_roundtrip_and_corrupt_default() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(Config::load(d.path()).max_concurrent_assets, 3);
-        let c = Config { vault_override: Some(PathBuf::from("X:\\v")), max_concurrent_assets: 5 };
+        let c = Config {
+            vault_override: Some(PathBuf::from("X:\\v")),
+            max_concurrent_assets: 5,
+        };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
         std::fs::write(d.path().join("config.json"), "{not json").unwrap();

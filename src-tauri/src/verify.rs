@@ -40,9 +40,14 @@ pub fn sha1_file(path: &Path) -> std::io::Result<String> {
 
 pub fn check_file(root: &Path, f: &ManifestFile) -> FileStatus {
     let p = root.join(&f.path);
-    let Ok(meta) = std::fs::metadata(&p) else { return FileStatus::Missing };
+    let Ok(meta) = std::fs::metadata(&p) else {
+        return FileStatus::Missing;
+    };
     if meta.len() != f.size {
-        return FileStatus::SizeMismatch { expected: f.size, actual: meta.len() };
+        return FileStatus::SizeMismatch {
+            expected: f.size,
+            actual: meta.len(),
+        };
     }
     match sha1_file(&p) {
         Ok(h) if h.eq_ignore_ascii_case(&f.sha1) => FileStatus::Ok,
@@ -51,7 +56,11 @@ pub fn check_file(root: &Path, f: &ManifestFile) -> FileStatus {
     }
 }
 
-pub fn verify_folder(root: &Path, files: &[ManifestFile], progress: impl Fn(usize, usize)) -> VerifyReport {
+pub fn verify_folder(
+    root: &Path,
+    files: &[ManifestFile],
+    progress: impl Fn(usize, usize),
+) -> VerifyReport {
     let mut bad = Vec::new();
     for (i, f) in files.iter().enumerate() {
         let status = check_file(root, f);
@@ -83,12 +92,21 @@ mod tests {
     use std::fs;
 
     fn mf(path: &str, data: &[u8]) -> ManifestFile {
-        ManifestFile { path: path.into(), sha1: hex::encode(Sha1::digest(data)), size: data.len() as u64, parts: vec![] }
+        ManifestFile {
+            path: path.into(),
+            sha1: hex::encode(Sha1::digest(data)),
+            size: data.len() as u64,
+            parts: vec![],
+        }
     }
 
     fn setup() -> (tempfile::TempDir, Vec<ManifestFile>) {
         let d = tempfile::tempdir().unwrap();
-        let files = vec![mf("Content/a.bin", b"hello world"), mf("Content/sub/b.bin", b"abcdef"), mf("Content/c.bin", b"xyz")];
+        let files = vec![
+            mf("Content/a.bin", b"hello world"),
+            mf("Content/sub/b.bin", b"abcdef"),
+            mf("Content/c.bin", b"xyz"),
+        ];
         for (f, data) in files.iter().zip([&b"hello world"[..], b"abcdef", b"xyz"]) {
             let p = d.path().join(&f.path);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -102,7 +120,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("f");
         fs::write(&p, b"abc").unwrap();
-        assert_eq!(sha1_file(&p).unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(
+            sha1_file(&p).unwrap(),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
     }
 
     #[test]
@@ -127,7 +148,13 @@ mod tests {
             r.bad,
             vec![
                 ("Content/a.bin".to_string(), FileStatus::Missing),
-                ("Content/sub/b.bin".to_string(), FileStatus::SizeMismatch { expected: 6, actual: 3 }),
+                (
+                    "Content/sub/b.bin".to_string(),
+                    FileStatus::SizeMismatch {
+                        expected: 6,
+                        actual: 3
+                    }
+                ),
                 ("Content/c.bin".to_string(), FileStatus::HashMismatch),
             ]
         );
@@ -141,8 +168,14 @@ mod tests {
             title: "t".into(),
             thumbnail: None,
             versions: vec![
-                AssetVersion { artifact_id: "A".into(), engine_versions: vec!["5.6".into()] },
-                AssetVersion { artifact_id: "B".into(), engine_versions: vec!["5.7".into()] },
+                AssetVersion {
+                    artifact_id: "A".into(),
+                    engine_versions: vec!["5.6".into()],
+                },
+                AssetVersion {
+                    artifact_id: "B".into(),
+                    engine_versions: vec!["5.7".into()],
+                },
             ],
             downloaded: vec!["5.6".into()],
         };
@@ -157,7 +190,11 @@ use crate::state::AppState;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Resolves the library item, artifact and local folder for an asset + engine version.
-pub fn resolve_local(state: &AppState, asset_id: &str, engine_version: &str) -> Result<(LibraryItem, String, std::path::PathBuf), String> {
+pub fn resolve_local(
+    state: &AppState,
+    asset_id: &str,
+    engine_version: &str,
+) -> Result<(LibraryItem, String, std::path::PathBuf), String> {
     let lib = crate::library::load_cached_library(state).ok_or("Library not loaded yet.")?;
     let item = crate::library::build_items(state, &lib)
         .into_iter()
@@ -165,23 +202,23 @@ pub fn resolve_local(state: &AppState, asset_id: &str, engine_version: &str) -> 
         .ok_or("Asset not found in library.")?;
     let artifact = pick_version_for_folder(&item, engine_version)
         .ok_or_else(|| format!("This asset has no build for UE {engine_version}."))?;
-    let vault = crate::library::effective_vault(state).ok_or("VaultCache folder is not set.")?;
-    let folders = crate::vault::scan_vault(&vault);
-    let folder = crate::vault::match_local(&item.title, &folders)
-        .into_iter()
-        .find(|f| f.engine_version == engine_version)
-        .map(|f| f.path.clone())
-        .unwrap_or_else(|| vault.join(crate::vault::folder_name(&item.title, engine_version)));
+    let folder = crate::library::target_folder(state, &item.title, engine_version)?;
     Ok((item, artifact, folder))
 }
 
 #[tauri::command]
-pub async fn verify_asset(app: AppHandle, asset_id: String, engine_version: String) -> Result<VerifyReport, String> {
+pub async fn verify_asset(
+    app: AppHandle,
+    asset_id: String,
+    engine_version: String,
+) -> Result<VerifyReport, String> {
     let state = app.state::<AppState>();
     let (item, artifact, folder) = resolve_local(&state, &asset_id, &engine_version)?;
     let manifest = {
         let mut egs = state.egs.lock().await;
-        crate::auth::ensure_session(&state, &mut egs).await.map_err(|e| e.to_string())?;
+        crate::auth::ensure_session(&state, &mut egs)
+            .await
+            .map_err(|e| e.to_string())?;
         crate::manifest::fetch_manifest(&*egs, &artifact, &item.namespace, &item.asset_id)
             .await
             .map_err(|e| e.to_string())?
@@ -191,7 +228,10 @@ pub async fn verify_asset(app: AppHandle, asset_id: String, engine_version: Stri
     tauri::async_runtime::spawn_blocking(move || {
         verify_folder(&folder, &manifest.files, |done, total| {
             if done == total || done % 25 == 0 {
-                let _ = h.emit("verify-progress", serde_json::json!({"assetId": id, "done": done, "total": total}));
+                let _ = h.emit(
+                    "verify-progress",
+                    serde_json::json!({"assetId": id, "done": done, "total": total}),
+                );
             }
         })
     })

@@ -42,15 +42,34 @@ impl AssetManifest {
 
 #[allow(async_fn_in_trait)]
 pub trait ManifestApi {
-    async fn asset_manifest(&self, artifact: &str, ns: &str, asset: &str) -> Result<Vec<DownloadInfo>, EpicAPIError>;
-    async fn download_manifest(&self, info: DownloadInfo, base: &str) -> Result<DownloadManifest, EpicAPIError>;
+    async fn asset_manifest(
+        &self,
+        artifact: &str,
+        ns: &str,
+        asset: &str,
+    ) -> Result<Vec<DownloadInfo>, EpicAPIError>;
+    async fn download_manifest(
+        &self,
+        info: DownloadInfo,
+        base: &str,
+    ) -> Result<DownloadManifest, EpicAPIError>;
 }
 
 impl ManifestApi for egs_api::EpicGames {
-    async fn asset_manifest(&self, artifact: &str, ns: &str, asset: &str) -> Result<Vec<DownloadInfo>, EpicAPIError> {
-        self.fab_asset_manifest(artifact, ns, asset, Some(PLATFORM)).await
+    async fn asset_manifest(
+        &self,
+        artifact: &str,
+        ns: &str,
+        asset: &str,
+    ) -> Result<Vec<DownloadInfo>, EpicAPIError> {
+        self.fab_asset_manifest(artifact, ns, asset, Some(PLATFORM))
+            .await
     }
-    async fn download_manifest(&self, info: DownloadInfo, base: &str) -> Result<DownloadManifest, EpicAPIError> {
+    async fn download_manifest(
+        &self,
+        info: DownloadInfo,
+        base: &str,
+    ) -> Result<DownloadManifest, EpicAPIError> {
         self.fab_download_manifest(info, base).await
     }
 }
@@ -104,8 +123,12 @@ pub fn to_asset_manifest(m: &DownloadManifest) -> Result<AssetManifest, AppError
 fn map_err(e: EpicAPIError) -> AppError {
     match e {
         EpicAPIError::FabTimeout => AppError::ManifestBlocked,
-        EpicAPIError::HttpError { status, .. } if status == reqwest::StatusCode::FORBIDDEN => AppError::ManifestBlocked,
-        EpicAPIError::HttpError { status, .. } if status == reqwest::StatusCode::UNAUTHORIZED => AppError::NotLoggedIn,
+        EpicAPIError::HttpError { status, .. } if status == reqwest::StatusCode::FORBIDDEN => {
+            AppError::ManifestBlocked
+        }
+        EpicAPIError::HttpError { status, .. } if status == reqwest::StatusCode::UNAUTHORIZED => {
+            AppError::NotLoggedIn
+        }
         EpicAPIError::InvalidCredentials => AppError::NotLoggedIn,
         EpicAPIError::NetworkError(e) => AppError::Network(e.to_string()),
         other => AppError::Other(format!("Fab API error: {other}")),
@@ -116,10 +139,19 @@ fn retryable(e: &AppError) -> bool {
     matches!(e, AppError::ManifestBlocked | AppError::Network(_))
 }
 
-pub async fn fetch_manifest(api: &impl ManifestApi, artifact: &str, ns: &str, asset: &str) -> Result<AssetManifest, AppError> {
+pub async fn fetch_manifest(
+    api: &impl ManifestApi,
+    artifact: &str,
+    ns: &str,
+    asset: &str,
+) -> Result<AssetManifest, AppError> {
     let mut attempt = 0;
     let infos = loop {
-        match api.asset_manifest(artifact, ns, asset).await.map_err(map_err) {
+        match api
+            .asset_manifest(artifact, ns, asset)
+            .await
+            .map_err(map_err)
+        {
             Ok(i) => break i,
             Err(e) if retryable(&e) && attempt < MANIFEST_RETRIES => {
                 tokio::time::sleep(MANIFEST_BACKOFF * 2u32.pow(attempt)).await;
@@ -141,6 +173,7 @@ pub async fn fetch_manifest(api: &impl ManifestApi, artifact: &str, ns: &str, as
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
     use egs_api::api::types::download_manifest::{FileChunkPart, FileManifestList};
@@ -154,8 +187,18 @@ mod tests {
             filename: "Content/A.uasset".into(),
             file_hash: "aa".repeat(20),
             file_chunk_parts: vec![
-                FileChunkPart { guid: "G1".into(), link: None, offset: 0, size: 10 },
-                FileChunkPart { guid: "G2".into(), link: None, offset: 5, size: 7 },
+                FileChunkPart {
+                    guid: "G1".into(),
+                    link: None,
+                    offset: 0,
+                    size: 10,
+                },
+                FileChunkPart {
+                    guid: "G2".into(),
+                    link: None,
+                    offset: 5,
+                    size: 7,
+                },
             ],
         }];
         m.chunk_hash_list.insert("G1".into(), 0xABCD);
@@ -165,7 +208,10 @@ mod tests {
             m.data_group_list.insert("G2".into(), 4);
         }
         m.chunk_sha_list = Some(HashMap::from([("G1".to_string(), "11".repeat(20))]));
-        m.custom_fields = Some(HashMap::from([("SourceURL".to_string(), "https://cdn.example/base".to_string())]));
+        m.custom_fields = Some(HashMap::from([(
+            "SourceURL".to_string(),
+            "https://cdn.example/base".to_string(),
+        )]));
         m
     }
 
@@ -177,7 +223,10 @@ mod tests {
         let f = &a.files[0];
         assert_eq!(f.path, "Content/A.uasset");
         assert_eq!(f.size, 17);
-        assert_eq!(f.parts[0].url, "https://cdn.example/base/ChunksV4/03/000000000000ABCD_G1.chunk");
+        assert_eq!(
+            f.parts[0].url,
+            "https://cdn.example/base/ChunksV4/03/000000000000ABCD_G1.chunk"
+        );
         assert_eq!(f.parts[1].offset, 5);
         assert_eq!(a.chunk_sha.get("G1"), Some(&"11".repeat(20)));
         assert_eq!(a.total_size(), 17);
@@ -185,7 +234,10 @@ mod tests {
 
     #[test]
     fn missing_chunk_links_rejected() {
-        assert_eq!(to_asset_manifest(&sample_manifest(false)), Err(AppError::ManifestIncomplete(1)));
+        assert_eq!(
+            to_asset_manifest(&sample_manifest(false)),
+            Err(AppError::ManifestIncomplete(1))
+        );
     }
 
     struct Fake {
@@ -195,7 +247,12 @@ mod tests {
     }
 
     impl ManifestApi for Fake {
-        async fn asset_manifest(&self, _: &str, _: &str, _: &str) -> Result<Vec<DownloadInfo>, EpicAPIError> {
+        async fn asset_manifest(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<DownloadInfo>, EpicAPIError> {
             self.calls.set(self.calls.get() + 1);
             if let Some(f) = self.fail_asset {
                 return Err(f());
@@ -204,7 +261,11 @@ mod tests {
             info.distribution_point_base_urls = vec!["https://bad".into(), "https://good".into()];
             Ok(vec![info])
         }
-        async fn download_manifest(&self, _: DownloadInfo, base: &str) -> Result<DownloadManifest, EpicAPIError> {
+        async fn download_manifest(
+            &self,
+            _: DownloadInfo,
+            base: &str,
+        ) -> Result<DownloadManifest, EpicAPIError> {
             if base == self.bad_base {
                 return Err(EpicAPIError::Server);
             }
@@ -214,14 +275,25 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn manifest_403_retries_then_errors() {
-        let f = Fake { calls: Cell::new(0), fail_asset: Some(|| EpicAPIError::FabTimeout), bad_base: "" };
-        assert_eq!(fetch_manifest(&f, "a", "n", "i").await, Err(AppError::ManifestBlocked));
+        let f = Fake {
+            calls: Cell::new(0),
+            fail_asset: Some(|| EpicAPIError::FabTimeout),
+            bad_base: "",
+        };
+        assert_eq!(
+            fetch_manifest(&f, "a", "n", "i").await,
+            Err(AppError::ManifestBlocked)
+        );
         assert_eq!(f.calls.get(), 4);
     }
 
     #[tokio::test(start_paused = true)]
     async fn falls_back_to_second_distribution_point() {
-        let f = Fake { calls: Cell::new(0), fail_asset: None, bad_base: "https://bad" };
+        let f = Fake {
+            calls: Cell::new(0),
+            fail_asset: None,
+            bad_base: "https://bad",
+        };
         let m = fetch_manifest(&f, "a", "n", "i").await.unwrap();
         assert_eq!(m.files.len(), 1);
         assert_eq!(f.calls.get(), 1);
