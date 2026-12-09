@@ -126,9 +126,12 @@ impl ChunkCache {
 /// Joins a manifest path onto `root`, refusing absolute paths and `..` components.
 pub fn safe_join(root: &Path, rel: &str) -> Result<std::path::PathBuf, AppError> {
     use std::path::Component;
-    let p = Path::new(rel);
+    // Manifests may use either slash; treat both as separators on every OS.
+    let rel_slash = rel.replace('\\', "/");
+    let p = Path::new(&rel_slash);
     if p.components().all(|c| matches!(c, Component::Normal(_))) && !rel.is_empty() {
-        Ok(root.join(p))
+        Ok(p.components()
+            .fold(root.to_path_buf(), |acc, c| acc.join(c)))
     } else {
         Err(AppError::Other(format!("Unsafe path in manifest: {rel}")))
     }
@@ -549,7 +552,23 @@ mod tests {
         assert!(safe_join(root, "Content/a.uasset").is_ok());
         assert!(safe_join(root, "../evil.dll").is_err());
         assert!(safe_join(root, "Content/../../evil").is_err());
-        assert!(safe_join(root, "C:/Windows/evil").is_err());
+        let abs = if cfg!(windows) {
+            "C:/Windows/evil"
+        } else {
+            "/etc/evil"
+        };
+        assert!(safe_join(root, abs).is_err());
+    }
+
+    #[test]
+    fn safe_join_treats_backslash_as_separator() {
+        let root = Path::new("v/T UE_5.7");
+        assert_eq!(
+            safe_join(root, "Content\\Sub\\a.uasset").unwrap(),
+            root.join("Content").join("Sub").join("a.uasset")
+        );
+        assert!(safe_join(root, "..\\evil").is_err());
+        assert!(safe_join(root, "Content\\..\\..\\evil").is_err());
     }
 
     #[tokio::test]

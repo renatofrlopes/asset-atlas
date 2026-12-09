@@ -1,5 +1,5 @@
 //! Discovering Unreal Engine projects on this machine.
-use crate::platform::EpicRoots;
+use crate::platform::{EpicRoots, Os};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -40,8 +40,12 @@ pub fn uproject_version(json: &str) -> Option<String> {
     (digits(maj) && digits(min)).then(|| ver.to_string())
 }
 
-fn key(p: &Path) -> String {
-    p.display().to_string().replace('/', "\\").to_lowercase()
+/// Identity of a project path for de-duplication: Windows paths ignore case and slash style.
+fn key(p: &Path, os: Os) -> String {
+    match os {
+        Os::Windows => p.display().to_string().replace('/', "\\").to_lowercase(),
+        _ => p.display().to_string(),
+    }
 }
 
 /// The path as stored on disk (real casing, backslashes), without the `\\?\` prefix.
@@ -88,7 +92,7 @@ pub fn discover(roots: &EpicRoots, extra: &[PathBuf]) -> Vec<UeProject> {
             };
             for (path, time) in parse_recent(&text) {
                 let e = recent
-                    .entry(key(&path))
+                    .entry(key(&path, roots.os))
                     .or_insert_with(|| (path.clone(), String::new()));
                 if time > e.1 {
                     e.1 = time;
@@ -101,15 +105,17 @@ pub fn discover(roots: &EpicRoots, extra: &[PathBuf]) -> Vec<UeProject> {
         .filter_map(|(path, time)| project_at(&path, (!time.is_empty()).then_some(time)))
         .collect();
     detected.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
-    let seen: std::collections::HashSet<String> =
-        detected.iter().map(|p| key(Path::new(&p.path))).collect();
+    let seen: std::collections::HashSet<String> = detected
+        .iter()
+        .map(|p| key(Path::new(&p.path), roots.os))
+        .collect();
     let mut extras: Vec<UeProject> = extra
         .iter()
-        .filter(|p| !seen.contains(&key(p)))
+        .filter(|p| !seen.contains(&key(p, roots.os)))
         .filter_map(|p| project_at(p, None))
         .collect();
     extras.sort_by_key(|p| p.name.to_lowercase());
-    extras.dedup_by_key(|p| key(Path::new(&p.path)));
+    extras.dedup_by_key(|p| key(Path::new(&p.path), roots.os));
     detected.extend(extras);
     detected
 }
@@ -139,7 +145,11 @@ pub fn add_project(state: State<'_, AppState>, path: String) -> Result<UeProject
     }
     let project = project_at(&p, None).ok_or("That .uproject file doesn't exist.")?;
     let mut cfg = state.config.lock().unwrap();
-    if !cfg.extra_projects.iter().any(|e| key(e) == key(&p)) {
+    if !cfg
+        .extra_projects
+        .iter()
+        .any(|e| key(e, Os::current()) == key(&p, Os::current()))
+    {
         cfg.extra_projects.push(p);
         cfg.save(&state.data_dir).map_err(|e| e.to_string())?;
     }
@@ -149,7 +159,6 @@ pub fn add_project(state: State<'_, AppState>, path: String) -> Result<UeProject
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::Os;
     use std::fs;
 
     #[test]
@@ -260,5 +269,32 @@ RecentlyOpenedProjectFiles=(ProjectName=\"D:/Projects/Beta/Beta.uproject\",LastO
         );
         let names: Vec<_> = discover(&roots, &[]).into_iter().map(|p| p.name).collect();
         assert_eq!(names, vec!["Alpha"]);
+    }
+
+    #[test]
+    fn project_key_is_case_sensitive_except_on_windows() {
+        let (a, b) = (
+            Path::new("/p/Game/Game.uproject"),
+            Path::new("/p/game/game.uproject"),
+        );
+        assert_eq!(key(a, Os::Windows), key(b, Os::Windows));
+        assert_ne!(key(a, Os::Linux), key(b, Os::Linux));
+        assert_ne!(key(a, Os::Mac), key(b, Os::Mac));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn discover_keeps_case_distinct_projects_on_linux() {
+        let d = tempfile::tempdir().unwrap();
+        let a = make_project(d.path(), "p/Game/Game.uproject", "5.8");
+        let b = make_project(d.path(), "p/game/game.uproject", "5.8");
+        let roots = EpicRoots::for_os(Os::Linux, &d.path().join("home"), None).unwrap();
+        write_editor_ini(
+            &roots.settings,
+            "LinuxEditor",
+            "5.8",
+            &[(&a, "2026.12.01-10.00.00"), (&b, "2026.12.02-10.00.00")],
+        );
+        assert_eq!(discover(&roots, &[]).len(), 2);
     }
 }

@@ -137,12 +137,17 @@ pub fn resolve_folder(
     key_shared: bool,
 ) -> PathBuf {
     let exact = folder_name(title, engine_version);
+    // Exact name first (case-sensitive file systems can hold both), then ignoring case.
     let named = |name: &str| {
-        folders.iter().find(|f| {
-            f.path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
-        })
+        let file = |f: &&LocalFolder| f.path.file_name().map(|n| n.to_string_lossy().into_owned());
+        folders
+            .iter()
+            .find(|f| file(f).is_some_and(|n| n == name))
+            .or_else(|| {
+                folders
+                    .iter()
+                    .find(|f| file(f).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            })
     };
     if let Some(f) = named(&exact) {
         return f.path.clone();
@@ -329,6 +334,26 @@ mod tests {
         assert_eq!(
             resolve_folder(v, &folders, "Sci-Fi Crates", "5.8", None, false),
             v.join("Sci-Fi Crates UE_5.8")
+        );
+    }
+
+    #[test]
+    fn resolve_folder_prefers_exact_case() {
+        let v = Path::new("V:/vault");
+        let lf = |name: &str| LocalFolder {
+            path: v.join(name),
+            title_key: normalize(name.rsplit_once(" UE_").unwrap().0),
+            engine_version: "5.7".into(),
+            incomplete: false,
+        };
+        let folders = vec![lf("Pack UE_5.7"), lf("pack UE_5.7")];
+        assert_eq!(
+            resolve_folder(v, &folders, "pack", "5.7", None, true),
+            v.join("pack UE_5.7")
+        );
+        assert_eq!(
+            resolve_folder(v, &folders, "Pack", "5.7", None, true),
+            v.join("Pack UE_5.7")
         );
     }
 
