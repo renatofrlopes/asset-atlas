@@ -226,19 +226,38 @@ pub fn build_items(state: &AppState, lib: &FabLibrary) -> Vec<LibraryItem> {
     to_library_items(lib, &local, &DownloadIndex::load(&state.data_dir))
 }
 
-/// Existing local folder for this title+version, or the launcher-style folder to create.
+/// Existing local folder for this asset+version, or the launcher-style folder to create.
+/// See [`crate::vault::resolve_folder`] for the rules (never shares a folder between two titles).
 pub fn target_folder(
     state: &AppState,
+    asset_id: &str,
     title: &str,
     engine_version: &str,
 ) -> Result<PathBuf, String> {
     let vault = effective_vault(state).ok_or("VaultCache folder is not set.")?;
     let folders = scan_vault(&vault);
-    Ok(match_local(title, &folders)
-        .into_iter()
-        .find(|f| f.engine_version == engine_version)
-        .map(|f| f.path.clone())
-        .unwrap_or_else(|| vault.join(crate::vault::folder_name(title, engine_version))))
+    let index = DownloadIndex::load(&state.data_dir);
+    let index_folder = index
+        .0
+        .get(asset_id)
+        .filter(|e| e.engine_version == engine_version)
+        .map(|e| e.folder.as_str());
+    let key = crate::vault::normalize(title);
+    let key_shared = load_cached_library(state).is_some_and(|lib| {
+        lib.results
+            .iter()
+            .filter(|a| crate::vault::normalize(&a.title) == key)
+            .count()
+            > 1
+    });
+    Ok(crate::vault::resolve_folder(
+        &vault,
+        &folders,
+        title,
+        engine_version,
+        index_folder,
+        key_shared,
+    ))
 }
 
 #[tauri::command]

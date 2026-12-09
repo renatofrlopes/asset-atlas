@@ -17,6 +17,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state::AppState::new())
+        .setup(|app| {
+            use tauri::{Emitter, Manager};
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .downloads
+                .set_on_panic(move |key| {
+                    let _ = handle.emit(
+                        "download-progress",
+                        serde_json::json!({
+                            "key": key,
+                            "state": "failed",
+                            "message": "Internal error (see log). You can retry.",
+                        }),
+                    );
+                });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             auth::auth_status,
             auth::submit_auth_code,

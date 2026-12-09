@@ -60,15 +60,15 @@ pub async fn get_asset_size(
     if let Some(s) = SizeCache::load(&state.data_dir).0.get(&artifact_id) {
         return Ok(*s);
     }
-    let m = {
+    {
         let mut egs = state.egs.lock().await;
         crate::auth::ensure_session(&state, &mut egs)
             .await
             .map_err(|e| e.to_string())?;
-        crate::manifest::fetch_manifest_once(&*egs, &artifact_id, &namespace, &asset_id)
-            .await
-            .map_err(|e| e.to_string())?
-    };
+    }
+    let m = crate::manifest::fetch_manifest_once(&state.egs, &artifact_id, &namespace, &asset_id)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(record(&state, &artifact_id, &m))
 }
 

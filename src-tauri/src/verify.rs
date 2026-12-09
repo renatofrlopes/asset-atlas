@@ -203,7 +203,7 @@ pub fn resolve_local(
         .ok_or("Asset not found in library.")?;
     let artifact = pick_version_for_folder(&item, engine_version)
         .ok_or_else(|| format!("This asset has no build for UE {engine_version}."))?;
-    let folder = crate::library::target_folder(state, &item.title, engine_version)?;
+    let folder = crate::library::target_folder(state, &item.asset_id, &item.title, engine_version)?;
     Ok((item, artifact, folder))
 }
 
@@ -215,15 +215,16 @@ pub async fn verify_asset(
 ) -> Result<VerifyReport, String> {
     let state = app.state::<AppState>();
     let (item, artifact, folder) = resolve_local(&state, &asset_id, &engine_version)?;
-    let manifest = {
+    {
         let mut egs = state.egs.lock().await;
         crate::auth::ensure_session(&state, &mut egs)
             .await
             .map_err(|e| e.to_string())?;
-        crate::manifest::fetch_manifest(&*egs, &artifact, &item.namespace, &item.asset_id)
+    }
+    let manifest =
+        crate::manifest::fetch_manifest(&state.egs, &artifact, &item.namespace, &item.asset_id)
             .await
-            .map_err(|e| e.to_string())?
-    };
+            .map_err(|e| e.to_string())?;
     crate::sizes::record(&state, &artifact, &manifest);
     let h = app.clone();
     let id = asset_id.clone();

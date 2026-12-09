@@ -5,6 +5,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 pub const COPY_CONCURRENCY: usize = 4;
+pub const COPY_BLOCK: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,7 +126,15 @@ pub fn plan_copy(src_content: &Path, dst_content: &Path) -> std::io::Result<Copy
     Ok(plan)
 }
 
-async fn copy_one(src: &Path, dst: &Path, cancel: &CancellationToken) -> Result<(), AppError> {
+/// Copies `src` to `dst` via `dst.part` in blocks, checking `cancel` between blocks;
+/// `on_block` is called with each block's size. On cancel or error the `.part` is removed.
+pub async fn copy_one_with(
+    src: &Path,
+    dst: &Path,
+    cancel: &CancellationToken,
+    on_block: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(), AppError> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     if let Some(parent) = dst.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -133,16 +142,35 @@ async fn copy_one(src: &Path, dst: &Path, cancel: &CancellationToken) -> Result<
         "{}.part",
         dst.file_name().unwrap().to_string_lossy()
     ));
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(AppError::Cancelled);
+    let result: Result<(), AppError> = async {
+        let mut input = tokio::fs::File::open(src).await?;
+        let mut output = tokio::fs::File::create(&part).await?;
+        let mut buf = vec![0u8; COPY_BLOCK];
+        loop {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let n = input.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n]).await?;
+            on_block(n as u64);
         }
-        r = tokio::fs::copy(src, &part) => { r?; }
+        output.flush().await?;
+        Ok(())
     }
-    tokio::fs::rename(&part, dst).await?;
-    Ok(())
+    .await;
+    match result {
+        Ok(()) => {
+            tokio::fs::rename(&part, dst).await?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&part).await;
+            Err(e)
+        }
+    }
 }
 
 pub async fn copy_files(
@@ -171,12 +199,7 @@ pub async fn copy_files(
         .collect();
     let one = |f: &CopyItem| {
         let (src, dst) = (src_content.join(&f.rel), dst_content.join(&f.rel));
-        let size = f.size;
-        async move {
-            copy_one(&src, &dst, cancel).await?;
-            on_bytes(size);
-            Ok::<(), AppError>(())
-        }
+        async move { copy_one_with(&src, &dst, cancel, on_bytes).await }
     };
     let mut running = futures::stream::FuturesUnordered::new();
     let mut upcoming = todo.into_iter();
@@ -356,6 +379,44 @@ mod tests {
             fs::read(dst.join("Pack/Sub Dir/b.uasset")).unwrap(),
             b"cache-version"
         );
+    }
+
+    #[tokio::test]
+    async fn cancel_mid_copy_stops_and_cleans_up() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("big.bin");
+        fs::write(&src, vec![7u8; COPY_BLOCK * 3 + 5]).unwrap();
+        let dst = d.path().join("out/big.bin");
+        let tok = CancellationToken::new();
+        let blocks = std::sync::atomic::AtomicUsize::new(0);
+        let t2 = tok.clone();
+        let r = copy_one_with(&src, &dst, &tok, &|_| {
+            if blocks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                t2.cancel();
+            }
+        })
+        .await;
+        assert_eq!(r, Err(AppError::Cancelled));
+        assert_eq!(
+            blocks.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "stopped after the first block"
+        );
+        assert!(!dst.exists());
+        assert!(!d.path().join("out/big.bin.part").exists());
+    }
+
+    #[tokio::test]
+    async fn chunked_copy_is_exact() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("f.bin");
+        let data: Vec<u8> = (0..COPY_BLOCK * 2 + 123).map(|i| (i % 251) as u8).collect();
+        fs::write(&src, &data).unwrap();
+        let dst = d.path().join("g.bin");
+        copy_one_with(&src, &dst, &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), data);
     }
 
     #[tokio::test]

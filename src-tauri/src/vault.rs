@@ -115,6 +115,46 @@ pub fn match_local<'a>(title: &str, folders: &'a [LocalFolder]) -> Vec<&'a Local
     folders.iter().filter(|f| f.title_key == key).collect()
 }
 
+/// Where an asset's files live (or should go) for one engine version:
+/// 1. a folder named exactly like the launcher would name it,
+/// 2. the folder this app recorded for the asset,
+/// 3. a punctuation/case-insensitive match — only if no other library title shares that key,
+/// 4. otherwise a new exactly-named folder.
+pub fn resolve_folder(
+    vault: &Path,
+    folders: &[LocalFolder],
+    title: &str,
+    engine_version: &str,
+    index_folder: Option<&str>,
+    key_shared: bool,
+) -> PathBuf {
+    let exact = folder_name(title, engine_version);
+    let named = |name: &str| {
+        folders.iter().find(|f| {
+            f.path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+    };
+    if let Some(f) = named(&exact) {
+        return f.path.clone();
+    }
+    if let Some(f) = index_folder
+        .and_then(named)
+        .filter(|f| f.engine_version == engine_version)
+    {
+        return f.path.clone();
+    }
+    if !key_shared
+        && let Some(f) = match_local(title, folders)
+            .into_iter()
+            .find(|f| f.engine_version == engine_version)
+    {
+        return f.path.clone();
+    }
+    vault.join(exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +224,53 @@ mod tests {
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].engine_version, "5.6");
         assert!(!m[0].incomplete);
+    }
+
+    #[test]
+    fn resolve_folder_prefers_exact_then_index_then_unique_fuzzy() {
+        let v = Path::new("V:/vault");
+        let lf = |name: &str| {
+            let (t, ver) = name.rsplit_once(" UE_").unwrap();
+            LocalFolder {
+                path: v.join(name),
+                title_key: normalize(t),
+                engine_version: ver.into(),
+                incomplete: false,
+            }
+        };
+        let folders = vec![lf("Sci-Fi Crates UE_5.7"), lf("Old Name UE_5.7")];
+        // exact
+        assert_eq!(
+            resolve_folder(v, &folders, "Sci-Fi Crates", "5.7", None, true),
+            v.join("Sci-Fi Crates UE_5.7")
+        );
+        // a different title with the same key must NOT reuse the other's folder
+        assert_eq!(
+            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, true),
+            v.join("SciFi Crates UE_5.7")
+        );
+        // unique fuzzy match is reused (launcher naming quirks)
+        assert_eq!(
+            resolve_folder(v, &folders, "SciFi Crates", "5.7", None, false),
+            v.join("Sci-Fi Crates UE_5.7")
+        );
+        // index wins over fuzzy
+        assert_eq!(
+            resolve_folder(
+                v,
+                &folders,
+                "New Name",
+                "5.7",
+                Some("Old Name UE_5.7"),
+                true
+            ),
+            v.join("Old Name UE_5.7")
+        );
+        // version must match
+        assert_eq!(
+            resolve_folder(v, &folders, "Sci-Fi Crates", "5.8", None, false),
+            v.join("Sci-Fi Crates UE_5.8")
+        );
     }
 
     #[test]

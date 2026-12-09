@@ -220,6 +220,8 @@ async function verify(item: LibraryItem) {
   renderTable();
   try {
     const report = await api.verifyAsset(item.assetId, ver);
+    // A clean verify clears the ◐ marker on disk; reflect that in the list.
+    if (report.bad.length === 0) await refreshLocalState();
     showReport(item, ver, report);
   } catch (e) {
     toast(`Verify failed: ${e}`);
@@ -798,6 +800,8 @@ async function boot() {
     render();
   });
   await events.onProgress((p) => {
+    // Partial updates (e.g. a crash report with only key/state/message) merge into the row.
+    p = { ...state.jobs.get(p.key), ...p } as Progress;
     state.jobs.set(p.key, p);
     renderQueue();
     if (p.state === "queued") renderTable();

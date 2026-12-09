@@ -75,6 +75,26 @@ impl ManifestApi for egs_api::EpicGames {
     }
 }
 
+/// Locks the client only for each individual request, so back-off sleeps don't block
+/// other users of the session (queue, verify, library refresh).
+impl<T: ManifestApi + Send> ManifestApi for tokio::sync::Mutex<T> {
+    async fn asset_manifest(
+        &self,
+        artifact: &str,
+        ns: &str,
+        asset: &str,
+    ) -> Result<Vec<DownloadInfo>, EpicAPIError> {
+        self.lock().await.asset_manifest(artifact, ns, asset).await
+    }
+    async fn download_manifest(
+        &self,
+        info: DownloadInfo,
+        base: &str,
+    ) -> Result<DownloadManifest, EpicAPIError> {
+        self.lock().await.download_manifest(info, base).await
+    }
+}
+
 /// Converts a parsed manifest into our flat representation, rejecting missing chunk links.
 pub fn to_asset_manifest(m: &DownloadManifest) -> Result<AssetManifest, AppError> {
     let linked = m.files();
@@ -310,6 +330,23 @@ mod tests {
             Err(AppError::ManifestBlocked)
         );
         assert_eq!(f.calls.get(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn session_lock_is_free_during_backoff() {
+        let m = tokio::sync::Mutex::new(Fake {
+            calls: Cell::new(0),
+            fail_asset: Some(|| EpicAPIError::FabTimeout),
+            bad_base: "",
+        });
+        let fetch = fetch_manifest(&m, "a", "n", "i");
+        let probe = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            m.try_lock().is_ok()
+        };
+        let (r, free) = tokio::join!(fetch, probe);
+        assert_eq!(r, Err(AppError::ManifestBlocked));
+        assert!(free, "lock must not be held while sleeping between retries");
     }
 
     #[tokio::test(start_paused = true)]

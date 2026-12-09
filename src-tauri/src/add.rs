@@ -25,6 +25,12 @@ pub fn choose_version(item: &LibraryItem, selected: &str, project: Option<&str>)
     }
 }
 
+/// True when the cached folder can't be copied as-is: missing, or left incomplete
+/// (then it must be fetched/resumed from Epic first). Complete folders need no network.
+pub fn needs_fetch(folder: &std::path::Path) -> bool {
+    !folder.join("Content").is_dir() || folder.join(crate::vault::INCOMPLETE_MARKER).exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -43,6 +49,17 @@ mod tests {
             downloaded: downloaded.iter().map(|s| s.to_string()).collect(),
             incomplete: incomplete.iter().map(|s| s.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn complete_cached_folder_needs_no_fetch() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("T UE_5.7");
+        assert!(needs_fetch(&f), "missing folder");
+        std::fs::create_dir_all(f.join("Content")).unwrap();
+        assert!(!needs_fetch(&f), "complete folder");
+        std::fs::write(f.join(crate::vault::INCOMPLETE_MARKER), "").unwrap();
+        assert!(needs_fetch(&f), "incomplete folder");
     }
 
     #[test]
@@ -154,7 +171,8 @@ pub async fn check_add_to_project(
         let conflicts = if needs_download {
             0
         } else {
-            let src = crate::library::target_folder(&state, &item.title, &ver)?.join("Content");
+            let src = crate::library::target_folder(&state, &item.asset_id, &item.title, &ver)?
+                .join("Content");
             let (s, d) = (src.clone(), dst.clone());
             tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))
                 .await
@@ -199,8 +217,17 @@ async fn run_copy_inner(
     policy: ConflictPolicy,
     tok: &CancellationToken,
 ) -> Result<String, AppError> {
-    // Also resumes an incomplete folder; a no-op beyond hash checks when already complete.
-    let folder = ensure_downloaded(app, job, info, tok).await?;
+    // A complete cached copy is used as-is (no Epic round-trip, cache untouched);
+    // missing or ◐ folders are downloaded/resumed first.
+    let state = app.state::<AppState>();
+    let cached =
+        crate::library::target_folder(&state, &job.asset_id, &job.title, &job.engine_version)
+            .map_err(AppError::Other)?;
+    let folder = if needs_fetch(&cached) {
+        ensure_downloaded(app, job, info, tok).await?
+    } else {
+        cached
+    };
     let src = folder.join("Content");
     let dst = PathBuf::from(&project.dir).join("Content");
     emit(

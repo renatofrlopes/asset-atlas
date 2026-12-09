@@ -249,8 +249,11 @@ pub async fn download_asset(
 }
 
 /// Limits how many assets download at once; jobs can be cancelled while queued or running.
+type PanicHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct DownloadManager {
     rt: tokio::runtime::Handle,
+    on_panic: Arc<Mutex<Option<PanicHook>>>,
     sem: Arc<Semaphore>,
     max: Mutex<usize>,
     jobs: Arc<Mutex<HashMap<String, CancellationToken>>>,
@@ -261,6 +264,7 @@ impl DownloadManager {
     pub fn new(max: usize, rt: tokio::runtime::Handle) -> Self {
         DownloadManager {
             rt,
+            on_panic: Arc::new(Mutex::new(None)),
             sem: Arc::new(Semaphore::new(max)),
             max: Mutex::new(max),
             jobs: Arc::new(Mutex::new(HashMap::new())),
@@ -283,15 +287,31 @@ impl DownloadManager {
             jobs.insert(asset_id.to_string(), tok.clone());
         }
         let (sem, jobs, id) = (self.sem.clone(), self.jobs.clone(), asset_id.to_string());
+        let on_panic = self.on_panic.clone();
         self.rt.spawn(async move {
             let _permit = tokio::select! {
                 p = sem.acquire_owned() => p.ok(),
                 _ = tok.cancelled() => None,
             };
-            job(tok).await;
+            let panicked = std::panic::AssertUnwindSafe(job(tok))
+                .catch_unwind()
+                .await
+                .is_err();
             jobs.lock().unwrap().remove(&id);
+            if panicked {
+                log::error!("job {id} panicked");
+                let hook = on_panic.lock().unwrap().clone();
+                if let Some(h) = hook {
+                    h(&id);
+                }
+            }
         });
         true
+    }
+
+    /// Called with the job id when a job panics (so the UI can show it as failed).
+    pub fn set_on_panic(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *self.on_panic.lock().unwrap() = Some(Arc::new(f));
     }
 
     pub fn cancel(&self, asset_id: &str) {
@@ -578,6 +598,26 @@ mod tests {
         assert_eq!(peak.load(Ordering::SeqCst), 2);
     }
 
+    #[tokio::test]
+    async fn panicking_job_is_removed_and_reported() {
+        let m = DownloadManager::new(1, tokio::runtime::Handle::current());
+        let reported = Arc::new(AtomicUsize::new(0));
+        let r = reported.clone();
+        m.set_on_panic(move |id: &str| {
+            assert_eq!(id, "boom");
+            r.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(m.spawn("boom", |_t| async { panic!("job blew up") }));
+        for _ in 0..50 {
+            if reported.load(Ordering::SeqCst) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(reported.load(Ordering::SeqCst), 1);
+        assert!(m.spawn("boom", |_t| async {}), "id freed after panic");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn cancel_queued_job_never_runs() {
         let m = DownloadManager::new(1, tokio::runtime::Handle::current());
@@ -797,13 +837,16 @@ pub async fn ensure_downloaded(
     let manifest = tokio::select! {
         _ = tok.cancelled() => return Err(AppError::Cancelled),
         m = async {
-            let mut egs = state.egs.lock().await;
-            crate::auth::ensure_session(&state, &mut egs).await?;
-            crate::manifest::fetch_manifest(&*egs, &job.artifact_id, &job.namespace, &job.asset_id).await
+            {
+                let mut egs = state.egs.lock().await;
+                crate::auth::ensure_session(&state, &mut egs).await?;
+            }
+            crate::manifest::fetch_manifest(&state.egs, &job.artifact_id, &job.namespace, &job.asset_id).await
         } => m?,
     };
-    let folder = crate::library::target_folder(&state, &job.title, &job.engine_version)
-        .map_err(AppError::Other)?;
+    let folder =
+        crate::library::target_folder(&state, &job.asset_id, &job.title, &job.engine_version)
+            .map_err(AppError::Other)?;
     let files: Vec<&ManifestFile> = manifest
         .files
         .iter()
