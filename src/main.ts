@@ -691,7 +691,8 @@ function row(item: LibraryItem, opts: { inAll?: boolean } = {}): HTMLTableRowEle
   sizeCell.dataset.asset = item.assetId;
   if (artifactId) {
     sizeCell.dataset.artifact = artifactId;
-    if (!state.sizes.has(artifactId)) sizeObserver.observe(sizeCell);
+    // Signed out (All tab), a lookup would fail and stick as "?": wait until the row is drawn signed in.
+    if (state.user && !state.sizes.has(artifactId)) sizeObserver.observe(sizeCell);
   }
   // Any active job on this asset (its download, or a copy that may be downloading it) locks the row.
   const job = [...state.jobs.values()].find((j) => j.assetId === item.assetId && isActive(j));
@@ -934,7 +935,7 @@ async function boot() {
       if (ended) onFreeJobEnded();
       return;
     }
-    if (p.state === "queued" && tableHost) renderTable();
+    if (p.state === "queued") renderTable();
     // Any end state changes what's on disk (✔, ◐ or nothing), so re-read local state.
     if (ended && state.user) refreshLocalState();
   });
