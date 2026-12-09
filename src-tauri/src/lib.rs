@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+pub mod copy;
 pub mod download;
 pub mod error;
 pub mod index;
