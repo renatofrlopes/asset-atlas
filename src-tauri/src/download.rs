@@ -256,6 +256,8 @@ pub struct DownloadManager {
     on_panic: Arc<Mutex<Option<PanicHook>>>,
     sem: Arc<Semaphore>,
     max: Mutex<usize>,
+    /// Slots still to remove after lowering the limit (taken back as running jobs finish).
+    debt: Arc<std::sync::atomic::AtomicUsize>,
     jobs: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
@@ -267,6 +269,7 @@ impl DownloadManager {
             on_panic: Arc::new(Mutex::new(None)),
             sem: Arc::new(Semaphore::new(max)),
             max: Mutex::new(max),
+            debt: Default::default(),
             jobs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -288,8 +291,9 @@ impl DownloadManager {
         }
         let (sem, jobs, id) = (self.sem.clone(), self.jobs.clone(), asset_id.to_string());
         let on_panic = self.on_panic.clone();
+        let debt = self.debt.clone();
         self.rt.spawn(async move {
-            let _permit = tokio::select! {
+            let permit = tokio::select! {
                 p = sem.acquire_owned() => p.ok(),
                 _ = tok.cancelled() => None,
             };
@@ -298,6 +302,15 @@ impl DownloadManager {
                 .await
                 .is_err();
             jobs.lock().unwrap().remove(&id);
+            if let Some(p) = permit {
+                use std::sync::atomic::Ordering::SeqCst;
+                if debt
+                    .try_update(SeqCst, SeqCst, |d| d.checked_sub(1))
+                    .is_ok()
+                {
+                    p.forget(); // limit was lowered: this slot goes away
+                }
+            }
             if panicked {
                 log::error!("job {id} panicked");
                 let hook = on_panic.lock().unwrap().clone();
@@ -323,15 +336,22 @@ impl DownloadManager {
     pub fn set_max(&self, n: usize) {
         let n = n.clamp(1, 8);
         let mut max = self.max.lock().unwrap();
+        use std::sync::atomic::Ordering::SeqCst;
         if n > *max {
-            self.sem.add_permits(n - *max);
-        } else if n < *max {
-            let (sem, k) = (self.sem.clone(), (*max - n) as u32);
-            self.rt.spawn(async move {
-                if let Ok(p) = sem.acquire_many_owned(k).await {
-                    p.forget();
-                }
+            // Cancel outstanding debt first, then add real slots.
+            let mut add = n - *max;
+            let _ = self.debt.try_update(SeqCst, SeqCst, |d| {
+                let paid = d.min(n - *max);
+                add = n - *max - paid;
+                Some(d - paid)
             });
+            self.sem.add_permits(add);
+        } else if n < *max {
+            // Free slots vanish now; busy ones are taken back as their jobs finish,
+            // before any queued job can grab them.
+            let k = *max - n;
+            let removed = self.sem.forget_permits(k);
+            self.debt.fetch_add(k - removed, SeqCst);
         }
         *max = n;
     }
@@ -578,6 +598,42 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
+    #[tokio::test]
+    async fn lowering_max_applies_before_queued_jobs_start() {
+        let m = DownloadManager::new(2, tokio::runtime::Handle::current());
+        let started = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let mut gates = Vec::new();
+        for id in ["a", "b", "c"] {
+            let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+            gates.push(tx);
+            let st = started.clone();
+            assert!(m.spawn(id, move |_t| async move {
+                st.lock().unwrap().push(id);
+                let _ = rx.await;
+            }));
+        }
+        let settle = || async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        settle().await;
+        assert_eq!(*started.lock().unwrap(), vec!["a", "b"]);
+        m.set_max(1);
+        let mut gates = gates.into_iter();
+        gates.next().unwrap().send(()).unwrap(); // a finishes, b still running
+        settle().await;
+        assert_eq!(
+            started.lock().unwrap().len(),
+            2,
+            "c must wait: b already uses the single slot"
+        );
+        gates.next().unwrap().send(()).unwrap(); // b finishes
+        settle().await;
+        assert_eq!(*started.lock().unwrap(), vec!["a", "b", "c"]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn respects_asset_concurrency() {
         let m = DownloadManager::new(2, tokio::runtime::Handle::current());
@@ -780,7 +836,9 @@ impl AssetLocks {
             id: asset_id.to_string(),
         }
     }
-    pub fn len(&self) -> usize {
+    /// Number of assets with a live lock (for tests).
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.0.lock().unwrap().len()
     }
 }
