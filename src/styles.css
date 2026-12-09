@@ -71,10 +71,12 @@ footer {
 }
 .parallel-label { color: var(--muted); }
 
-.queue { max-height: 30vh; overflow: auto; background: var(--panel); border-top: 1px solid var(--line); }
+.queue { background: var(--panel); border-top: 1px solid var(--line); flex-shrink: 0; }
+/* three job rows visible, the rest scroll */
+.queue-list { max-height: calc(3 * 41px); overflow-y: auto; }
 .queue:empty { display: none; }
 .queue-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; }
-.job { display: grid; grid-template-columns: minmax(200px, 2fr) 1fr minmax(220px, 2fr) auto; gap: 12px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--line); }
+.job { display: grid; grid-template-columns: minmax(200px, 2fr) 1fr minmax(220px, 2fr) auto; gap: 12px; align-items: center; padding: 4px 16px; height: 41px; border-top: 1px solid var(--line); }
 .job-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-info { color: var(--muted); font-size: 12px; }
 .job.failed .job-info { color: var(--bad); }
@@ -105,3 +107,4 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 select.ver { width: 72px; }
 .num { text-align: right; white-space: nowrap; }
 td.size { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 72px; }
+td.check.partial { color: #f59e0b; }

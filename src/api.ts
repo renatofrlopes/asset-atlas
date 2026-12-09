@@ -13,6 +13,7 @@ export interface LibraryItem {
   thumbnail: string | null;
   versions: AssetVersion[];
   downloaded: string[];
+  incomplete: string[];
 }
 
 export interface DownloadJob {

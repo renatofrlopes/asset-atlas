@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, events, type DownloadJob, type LibraryItem, type Progress, type SizeInfo, type VerifyReport } from "./api";
 
-type Filter = "all" | "downloaded" | "missing";
+type Filter = "all" | "downloaded" | "incomplete" | "missing";
 const PAGE = 200;
 
 const state = {
@@ -130,6 +130,7 @@ function chosenVersion(item: LibraryItem): string | null {
   const c = state.versionChoice.get(item.assetId);
   if (c) return c;
   if (item.downloaded.length) return item.downloaded[item.downloaded.length - 1];
+  if (item.incomplete.length) return item.incomplete[item.incomplete.length - 1];
   return allVersions(item)[0] ?? null;
 }
 
@@ -153,6 +154,7 @@ function visibleItems(): LibraryItem[] {
   return state.items.filter((i) => {
     if (q && !normalize(i.title).includes(q)) return false;
     if (state.filter === "downloaded") return i.downloaded.length > 0;
+    if (state.filter === "incomplete") return i.incomplete.length > 0;
     if (state.filter === "missing") return i.downloaded.length === 0;
     return true;
   });
@@ -285,7 +287,7 @@ function render() {
       renderTable();
     }, 100);
   };
-  const chips = (["all", "downloaded", "missing"] as Filter[]).map((f) =>
+  const chips = (["all", "downloaded", "incomplete", "missing"] as Filter[]).map((f) =>
     el("button", {
       className: `chip ${state.filter === f ? "on" : ""}`,
       textContent: f[0].toUpperCase() + f.slice(1),
@@ -413,7 +415,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
   const ver = chosenVersion(item);
   const select = el("select", { className: "ver" });
   for (const v of allVersions(item)) {
-    const mark = item.downloaded.includes(v) ? " ✔" : "";
+    const mark = item.downloaded.includes(v) ? " ✔" : item.incomplete.includes(v) ? " ◐" : "";
     select.append(el("option", { value: v, textContent: v + mark, selected: v === ver }));
   }
   select.onchange = () => {
@@ -421,6 +423,7 @@ function row(item: LibraryItem): HTMLTableRowElement {
     renderTable();
   };
   const isDownloaded = ver !== null && item.downloaded.includes(ver);
+  const isIncomplete = ver !== null && !isDownloaded && item.incomplete.includes(ver);
   const artifactId = ver ? (item.versions.find((v) => v.engineVersions.includes(ver))?.artifactId ?? null) : null;
   const size = sizeText(artifactId);
   const sizeCell = el("td", { className: "size num", textContent: size.text, title: size.title });
@@ -440,10 +443,10 @@ function row(item: LibraryItem): HTMLTableRowElement {
     actions = el(
       "div",
       { className: "actions" },
-      isDownloaded ? el("button", { textContent: "Verify", onclick: () => verify(item) }) : null,
+      isDownloaded || isIncomplete ? el("button", { textContent: "Verify", onclick: () => verify(item) }) : null,
       el("button", {
         className: isDownloaded ? "" : "primary",
-        textContent: isDownloaded ? "Re-download" : "Download",
+        textContent: isDownloaded ? "Re-download" : isIncomplete ? "Resume" : "Download",
         disabled: ver === null,
         onclick: () => download([item]),
       }),
@@ -457,9 +460,14 @@ function row(item: LibraryItem): HTMLTableRowElement {
     { className: item.downloaded.length ? "have" : "" },
     el("td", {}, box),
     el("td", {
-      className: "check",
-      textContent: item.downloaded.length ? "✔" : "",
-      title: item.downloaded.length ? `Downloaded: UE ${item.downloaded.join(", ")}` : "",
+      className: item.downloaded.length ? "check" : "check partial",
+      textContent: item.downloaded.length ? "✔" : item.incomplete.length ? "◐" : "",
+      title: [
+        item.downloaded.length ? `Downloaded: UE ${item.downloaded.join(", ")}` : "",
+        item.incomplete.length ? `Incomplete: UE ${item.incomplete.join(", ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
     }),
     el("td", {}, thumb),
     el("td", { className: "title", textContent: item.title }),
@@ -492,8 +500,19 @@ function renderQueue() {
       renderQueue();
     },
   });
+  const active = jobs.filter(isActive).length;
+  const list = el("div", { className: "queue-list" });
+  const keepScroll = queueHost.querySelector(".queue-list")?.scrollTop ?? 0;
   queueHost.replaceChildren(
-    el("div", { className: "queue-head" }, el("strong", { textContent: "Downloads" }), clear),
+    el(
+      "div",
+      { className: "queue-head" },
+      el("strong", { textContent: `Downloads (${active} active, ${jobs.length - active} finished)` }),
+      clear,
+    ),
+    list,
+  );
+  list.append(
     ...jobs.map((p) => {
       const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
       const bar = el("progress", { max: 100, value: p.state === "done" ? 100 : pct });
@@ -520,6 +539,7 @@ function renderQueue() {
       );
     }),
   );
+  list.scrollTop = keepScroll;
 }
 
 function showReport(item: LibraryItem, ver: string, r: VerifyReport) {

@@ -20,6 +20,8 @@ pub struct LibraryItem {
     pub thumbnail: Option<String>,
     pub versions: Vec<AssetVersion>,
     pub downloaded: Vec<String>,
+    /// Engine versions whose folder exists but whose download never finished.
+    pub incomplete: Vec<String>,
 }
 
 fn strip_ue(v: &str) -> String {
@@ -35,20 +37,30 @@ pub fn to_library_items(
         .results
         .iter()
         .map(|a| {
-            let mut downloaded: Vec<String> = match_local(&a.title, local)
+            let mine = match_local(&a.title, local);
+            let mut downloaded: Vec<String> = mine
                 .iter()
+                .filter(|f| !f.incomplete)
+                .map(|f| f.engine_version.clone())
+                .collect();
+            let mut incomplete: Vec<String> = mine
+                .iter()
+                .filter(|f| f.incomplete)
                 .map(|f| f.engine_version.clone())
                 .collect();
             if let Some(e) = index.0.get(&a.asset_id) {
-                let present = local.iter().any(|f| {
-                    f.path
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy() == e.folder)
+                let complete = local.iter().any(|f| {
+                    !f.incomplete
+                        && f.path
+                            .file_name()
+                            .is_some_and(|n| n.to_string_lossy() == e.folder)
                 });
-                if present {
+                if complete {
                     downloaded.push(e.engine_version.clone());
                 }
             }
+            incomplete.sort_by_key(|v| version_key(v));
+            incomplete.dedup();
             downloaded.sort_by_key(|v| version_key(v));
             downloaded.dedup();
             let thumbnail = a
@@ -71,6 +83,7 @@ pub fn to_library_items(
                     })
                     .collect(),
                 downloaded,
+                incomplete,
             }
         })
         .collect();
@@ -135,15 +148,25 @@ mod tests {
 
     #[test]
     fn maps_library_and_marks_downloaded() {
-        let local = vec![LocalFolder {
-            path: PathBuf::from("x"),
-            title_key: "junkcars".into(),
-            engine_version: "5.6".into(),
-        }];
+        let local = vec![
+            LocalFolder {
+                path: PathBuf::from("x"),
+                title_key: "junkcars".into(),
+                engine_version: "5.6".into(),
+                incomplete: false,
+            },
+            LocalFolder {
+                path: PathBuf::from("y"),
+                title_key: "junkcars".into(),
+                engine_version: "5.7".into(),
+                incomplete: true,
+            },
+        ];
         let items = to_library_items(&lib(), &local, &DownloadIndex::default());
         assert_eq!(items[0].title, "alpha pack");
         let j = &items[1];
         assert_eq!(j.downloaded, vec!["5.6".to_string()]);
+        assert_eq!(j.incomplete, vec!["5.7".to_string()]);
         assert_eq!(
             j.versions[0].engine_versions,
             vec!["5.6".to_string(), "5.7".to_string()]
@@ -170,6 +193,7 @@ mod tests {
                 },
             ],
             downloaded: vec![],
+            incomplete: vec![],
         };
         assert_eq!(newest_engine(&item), Some(("B".into(), "5.10".into())));
     }

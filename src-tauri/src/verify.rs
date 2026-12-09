@@ -178,6 +178,7 @@ mod tests {
                 },
             ],
             downloaded: vec!["5.6".into()],
+            incomplete: vec![],
         };
         assert_eq!(pick_version_for_folder(&item, "5.6"), Some("A".into()));
         assert_eq!(pick_version_for_folder(&item, "4.27"), None);
@@ -227,14 +228,19 @@ pub async fn verify_asset(
     let h = app.clone();
     let id = asset_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        verify_folder(&folder, &manifest.files, |done, total| {
+        let report = verify_folder(&folder, &manifest.files, |done, total| {
             if done == total || done % 25 == 0 {
                 let _ = h.emit(
                     "verify-progress",
                     serde_json::json!({"assetId": id, "done": done, "total": total}),
                 );
             }
-        })
+        });
+        if report.bad.is_empty() {
+            // A fully verified folder is complete, even if an earlier download was interrupted.
+            let _ = std::fs::remove_file(folder.join(crate::vault::INCOMPLETE_MARKER));
+        }
+        report
     })
     .await
     .map_err(|e| e.to_string())

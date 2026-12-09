@@ -200,6 +200,54 @@ pub async fn download_file(
     Ok(())
 }
 
+/// Downloads `files` into `folder`, keeping an incomplete-marker there until every file verified.
+pub async fn download_asset(
+    cache: &ChunkCache,
+    folder: &Path,
+    files: &[&ManifestFile],
+    cancel: &CancellationToken,
+    on_bytes: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(), AppError> {
+    use futures::StreamExt;
+    let marker = folder.join(crate::vault::INCOMPLETE_MARKER);
+    tokio::fs::create_dir_all(folder).await?;
+    tokio::fs::write(
+        &marker,
+        b"Download in progress or interrupted (Fab Multi-Downloader).\n",
+    )
+    .await?;
+
+    let child = cancel.child_token();
+    let mut results = futures::stream::FuturesUnordered::new();
+    let mut upcoming = files.iter();
+    for f in upcoming.by_ref().take(FILE_CONCURRENCY) {
+        results.push(download_file(cache, folder, f, &child, on_bytes));
+    }
+    let mut first_err = None;
+    while let Some(r) = results.next().await {
+        if let Err(e) = r
+            && first_err.is_none()
+        {
+            child.cancel();
+            first_err = Some(e);
+        }
+        if first_err.is_none()
+            && let Some(f) = upcoming.next()
+        {
+            results.push(download_file(cache, folder, f, &child, on_bytes));
+        }
+    }
+    drop(results);
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    if let Some(e) = first_err {
+        return Err(e);
+    }
+    tokio::fs::remove_file(&marker).await?;
+    Ok(())
+}
+
 /// Limits how many assets download at once; jobs can be cancelled while queued or running.
 pub struct DownloadManager {
     rt: tokio::runtime::Handle,
@@ -462,6 +510,36 @@ mod tests {
         assert!(safe_join(root, "C:/Windows/evil").is_err());
     }
 
+    #[tokio::test]
+    async fn asset_marker_removed_only_on_success() {
+        let (fake, files, shas, _) = fixture();
+        let (c, _) = cache(fake, &files, shas);
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("T UE_5.7");
+        let refs: Vec<&ManifestFile> = files.iter().collect();
+        download_asset(&c, &folder, &refs, &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        assert!(!folder.join(crate::vault::INCOMPLETE_MARKER).exists());
+        assert!(folder.join("Content/x.bin").exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asset_marker_kept_on_failure() {
+        let (mut fake, files, shas, _) = fixture();
+        fake.chunks.remove("u/G2");
+        let (c, _) = cache(fake, &files, shas);
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("T UE_5.7");
+        let refs: Vec<&ManifestFile> = files.iter().collect();
+        assert!(
+            download_asset(&c, &folder, &refs, &CancellationToken::new(), &|_| {})
+                .await
+                .is_err()
+        );
+        assert!(folder.join(crate::vault::INCOMPLETE_MARKER).exists());
+    }
+
     #[test]
     fn spawn_works_outside_runtime_context() {
         // Sync Tauri commands run on the UI thread with no Tokio context entered.
@@ -643,7 +721,6 @@ async fn run_download_inner(
     job: &DownloadJob,
     tok: &CancellationToken,
 ) -> Result<(), AppError> {
-    use futures::StreamExt;
     if tok.is_cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -691,33 +768,7 @@ async fn run_download_inner(
         }
     };
     emit(app, job, "downloading", 0, total, 0, None);
-    let child = tok.child_token();
-    let mut results = futures::stream::FuturesUnordered::new();
-    let mut upcoming = files.iter();
-    for f in upcoming.by_ref().take(FILE_CONCURRENCY) {
-        results.push(download_file(&cache, &folder, f, &child, &on_bytes));
-    }
-    let mut first_err = None;
-    while let Some(r) = results.next().await {
-        if let Err(e) = r
-            && first_err.is_none()
-        {
-            child.cancel();
-            first_err = Some(e);
-        }
-        if first_err.is_none()
-            && let Some(f) = upcoming.next()
-        {
-            results.push(download_file(&cache, &folder, f, &child, &on_bytes));
-        }
-    }
-    drop(results);
-    if tok.is_cancelled() {
-        return Err(AppError::Cancelled);
-    }
-    if let Some(e) = first_err {
-        return Err(e);
-    }
+    download_asset(&cache, &folder, &files, tok, &on_bytes).await?;
     {
         let _g = state.index_lock.lock().unwrap();
         let mut idx = crate::index::DownloadIndex::load(&state.data_dir);

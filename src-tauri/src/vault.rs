@@ -6,7 +6,11 @@ pub struct LocalFolder {
     pub path: PathBuf,
     pub title_key: String,
     pub engine_version: String,
+    pub incomplete: bool,
 }
+
+/// Present in an asset folder while a download/repair is unfinished.
+pub const INCOMPLETE_MARKER: &str = ".fabmd-incomplete";
 
 pub fn detect_vault(local_appdata: &Path) -> Option<PathBuf> {
     eglv2_vault(local_appdata).or_else(|| classic_vault(local_appdata))
@@ -100,6 +104,7 @@ pub fn scan_vault(vault: &Path) -> Vec<LocalFolder> {
                 path: e.path(),
                 title_key: normalize(title),
                 engine_version: ver.to_string(),
+                incomplete: e.path().join(INCOMPLETE_MARKER).exists(),
             })
         })
         .collect()
@@ -161,6 +166,7 @@ mod tests {
             path: PathBuf::from("x"),
             title_key: normalize("Foo  Bar"),
             engine_version: "5.7".into(),
+            incomplete: false,
         }];
         assert_eq!(match_local("Foo: Bar", &folders).len(), 1);
     }
@@ -177,5 +183,17 @@ mod tests {
         let m = match_local("Junk Cars", &folders);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].engine_version, "5.6");
+        assert!(!m[0].incomplete);
+    }
+
+    #[test]
+    fn detects_incomplete_marker() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("Half UE_5.7")).unwrap();
+        fs::write(d.path().join("Half UE_5.7").join(INCOMPLETE_MARKER), "").unwrap();
+        fs::create_dir_all(d.path().join("Whole UE_5.7")).unwrap();
+        let folders = scan_vault(d.path());
+        assert!(match_local("Half", &folders)[0].incomplete);
+        assert!(!match_local("Whole", &folders)[0].incomplete);
     }
 }
