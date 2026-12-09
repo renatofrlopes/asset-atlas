@@ -162,3 +162,13 @@ td.check.partial { color: var(--warn); }
 }
 .picker .path { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ver-badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--badge-bg); color: var(--badge-fg); }
+
+/* free-library tabs */
+.toolbar.wrap { flex-wrap: wrap; }
+.small { font-size: 12px; }
+td.title a { color: var(--text); text-decoration: none; margin-right: 8px; }
+td.title a:hover { color: var(--accent-hi); text-decoration: underline; }
+.lic { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.lic.warn { color: var(--warn); border-color: var(--warn); }
+.credit { color: var(--muted); }
+.credit a { color: var(--accent-hi); }
