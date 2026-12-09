@@ -86,3 +86,8 @@ src-tauri/src/
   copy.rs, add.rs    "Add to project"
 docs/superpowers/    design specs and implementation plans
 ```
+
+## License
+
+[MIT](LICENSE). Not affiliated with or endorsed by Epic Games. Fab, Unreal Engine and Epic Games are
+trademarks of Epic Games, Inc.
