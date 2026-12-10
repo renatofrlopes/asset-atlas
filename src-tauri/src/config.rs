@@ -14,6 +14,8 @@ pub struct Config {
     pub free_size: String,
     /// Tab shown at startup: "fab" or a library key.
     pub last_tab: String,
+    /// Answer to the "Use fab.com from the app?" notice: "accepted", "declined" or not asked.
+    pub fab_store: Option<String>,
 }
 
 impl Default for Config {
@@ -25,6 +27,7 @@ impl Default for Config {
             free_library: None,
             free_size: "2K".into(),
             last_tab: "fab".into(),
+            fab_store: None,
         }
     }
 }
@@ -72,6 +75,7 @@ mod tests {
             free_library: Some(PathBuf::from("D:\\Free")),
             free_size: "4K".into(),
             last_tab: "polyhaven".into(),
+            fab_store: Some("accepted".into()),
         };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
@@ -88,5 +92,6 @@ mod tests {
         assert_eq!(c.free_library, None);
         assert_eq!(c.free_size, "2K");
         assert_eq!(c.last_tab, "fab");
+        assert_eq!(c.fab_store, None);
     }
 }

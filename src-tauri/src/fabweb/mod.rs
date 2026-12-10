@@ -82,3 +82,19 @@ pub async fn store_search(
         next,
     })
 }
+
+/// The answer to the fab.com notice: "accepted", "declined", or `None` if never asked.
+#[tauri::command]
+pub fn get_fab_store(state: tauri::State<'_, crate::state::AppState>) -> Option<String> {
+    state.config.lock().unwrap().fab_store.clone()
+}
+
+#[tauri::command]
+pub fn set_fab_store(
+    state: tauri::State<'_, crate::state::AppState>,
+    accepted: bool,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.fab_store = Some(if accepted { "accepted" } else { "declined" }.into());
+    cfg.save(&state.data_dir).map_err(|e| e.to_string())
+}
