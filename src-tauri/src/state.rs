@@ -16,6 +16,8 @@ pub struct AppState {
     pub asset_locks: crate::download::AssetLocks,
     /// Search corpus, with the cache modified times it was built from.
     pub search_corpus: std::sync::Mutex<Option<crate::search::Corpus>>,
+    /// The hidden fab.com page, created on first use.
+    pub fab: tokio::sync::Mutex<Option<std::sync::Arc<crate::fabweb::page::FabPage>>>,
 }
 
 impl AppState {
@@ -39,6 +41,7 @@ impl AppState {
             index_lock: std::sync::Mutex::new(()),
             asset_locks: Default::default(),
             search_corpus: std::sync::Mutex::new(None),
+            fab: tokio::sync::Mutex::new(None),
         }
     }
 }

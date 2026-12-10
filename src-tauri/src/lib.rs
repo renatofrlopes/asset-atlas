@@ -4,6 +4,7 @@ pub mod config;
 pub mod copy;
 pub mod download;
 pub mod error;
+pub mod fabweb;
 pub mod freecopy;
 pub mod index;
 pub mod library;
@@ -66,6 +67,7 @@ pub fn run() {
             add::start_add_to_project,
             freecopy::check_free_add,
             freecopy::start_free_add,
+            fabweb::page::fab_debug_get,
             sources::commands::get_catalog,
             sources::commands::get_free_states,
             sources::commands::get_free_library,
