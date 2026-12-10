@@ -1,0 +1,157 @@
+{
+ "results": [
+  {
+   "uid": "436d467a-6955-4aac-be0d-a05c99966ea2",
+   "title": "POLY - Medieval Camp",
+   "listingType": "3d-model",
+   "isFree": false,
+   "startingPrice": {
+    "offerId": "9edeec3a3c88435fb61d87e8757ee742",
+    "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+    "price": 0.0
+   },
+   "assetFormats": [
+    {
+     "assetFormatType": {
+      "code": "unreal-engine",
+      "name": "Unreal Engine"
+     }
+    }
+   ],
+   "thumbnails": [
+    {
+     "images": [
+      {
+       "uid": "e17d8328-cba7-461a-985f-1c9171c2b0b9",
+       "url": "https://media.fab.com/image_previews/gallery_images/b106888d-17c0-4526-9279-7d81ebeb6863/e17d8328-cba7-461a-985f-1c9171c2b0b9.jpg",
+       "width": 144,
+       "height": 81,
+       "size": 2436
+      },
+      {
+       "uid": "822742d2-6566-44d3-86e0-d8b03551badd",
+       "url": "https://media.fab.com/image_previews/gallery_images/b106888d-17c0-4526-9279-7d81ebeb6863/822742d2-6566-44d3-86e0-d8b03551badd.jpg",
+       "width": 160,
+       "height": 90,
+       "size": 8080
+      }
+     ]
+    }
+   ],
+   "user": {
+    "sellerName": "Animpic Studio",
+    "sellerId": "o-6r8tlpe4awelmjgkqc4ybzlmj3n5st",
+    "isSeller": true
+   },
+   "category": {
+    "uid": "2da560e9-e640-4217-aadb-1deead200265",
+    "name": "Medieval",
+    "path": "environments/medieval",
+    "slug": "environments--medieval"
+   },
+   "licenses": [
+    {
+     "type": "",
+     "isCc": false,
+     "name": "Personal",
+     "priceTier": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+     "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+    },
+    {
+     "type": "",
+     "isCc": false,
+     "name": "Professional",
+     "priceTier": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+     "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+    }
+   ],
+   "ratings": {
+    "averageRating": 5.0,
+    "total": 5
+   }
+  },
+  {
+   "uid": "d422ac6c-ce50-4273-8d4a-2ac594a3a2b2",
+   "title": "Medieval Banquet",
+   "listingType": "3d-model",
+   "isFree": false,
+   "startingPrice": {
+    "offerId": "c0fb7dc7302446f988fddd5557863797",
+    "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+    "price": 0.0
+   },
+   "assetFormats": [
+    {
+     "assetFormatType": {
+      "code": "unreal-engine",
+      "name": "Unreal Engine"
+     }
+    },
+    {
+     "assetFormatType": {
+      "code": "fbx",
+      "name": "FBX"
+     }
+    }
+   ],
+   "thumbnails": [
+    {
+     "images": [
+      {
+       "uid": "96861109-0d92-485d-83d2-d7479f9957b2",
+       "url": "https://media.fab.com/image_previews/gallery_images/62b8f4b5-c69c-4c4c-909d-65f31991b28f/96861109-0d92-485d-83d2-d7479f9957b2.jpg",
+       "width": 144,
+       "height": 81,
+       "size": 2354
+      },
+      {
+       "uid": "a3f2038e-8faa-49cc-b99f-f0deaea870b9",
+       "url": "https://media.fab.com/image_previews/gallery_images/62b8f4b5-c69c-4c4c-909d-65f31991b28f/a3f2038e-8faa-49cc-b99f-f0deaea870b9.jpg",
+       "width": 160,
+       "height": 90,
+       "size": 8134
+      }
+     ]
+    }
+   ],
+   "user": {
+    "sellerName": "Quixel Megascans",
+    "sellerId": "o-cbf5bbfdb340d6a839b5520cb31328",
+    "isSeller": true
+   },
+   "category": {
+    "uid": "2da560e9-e640-4217-aadb-1deead200265",
+    "name": "Medieval",
+    "path": "environments/medieval",
+    "slug": "environments--medieval"
+   },
+   "licenses": [
+    {
+     "type": "",
+     "isCc": false,
+     "name": "Personal",
+     "priceTier": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+     "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+    },
+    {
+     "type": "",
+     "isCc": false,
+     "name": "Professional",
+     "priceTier": "45da1a2f292a46c78dab0c98c5181e9a_USD_0_1701881379100",
+     "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+    }
+   ],
+   "ratings": {
+    "averageRating": 4.36,
+    "total": 14
+   }
+  }
+ ],
+ "cursors": {
+  "next": null,
+  "previous": "bz0yNA=="
+ },
+ "next": null,
+ "previous": null,
+ "aggregations": null
+}
