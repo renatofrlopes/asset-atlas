@@ -1,6 +1,7 @@
 // The All tab: one search across the Fab library and the free libraries. Matching and ranking happen in
 // Rust (search_all); this draws the hits with each source's own row.
-import { api, type Hit, type LibraryItem, type LibraryKey } from "./api";
+import { api, type Hit, type LibraryItem, type LibraryKey, type StoreListing } from "./api";
+import { ensureAccepted, storeRow } from "./fabstore";
 import {
   ensureFreeLoaded,
   freeCount,
@@ -40,7 +41,24 @@ const st = {
   error: null as string | null,
   /** No cached Fab library on disk (never signed in on this computer, or the cache was removed). */
   noFabCache: false,
+  /** Fab store results on (off until the user accepts the fab.com notice). */
+  store: false,
 };
+
+/** One store group (free or paid): the pages loaded so far for `query`. */
+interface StoreGroup {
+  query: string;
+  listings: StoreListing[];
+  next: string | null;
+  loading: boolean;
+  error: string | null;
+}
+const storeGroups: Record<"free" | "paid", StoreGroup> = {
+  free: { query: "", listings: [], next: null, loading: false, error: null },
+  paid: { query: "", listings: [], next: null, loading: false, error: null },
+};
+let storeSeq = 0;
+let storeTimer: number | undefined;
 let ctx: AllCtx | null = null;
 let tableHost: HTMLElement | null = null;
 let countLabel: HTMLElement | null = null;
@@ -103,6 +121,36 @@ async function runSearch() {
   st.hits = hits;
   st.error = error;
   drawResults();
+  // fab.com is asked only once typing settles, and not again for a query it already answered.
+  clearTimeout(storeTimer);
+  if (st.store) storeTimer = window.setTimeout(() => void loadStore(false), 600);
+}
+
+/** Fetches the first store page of both groups for the current query (or the next page when `more`). */
+async function loadStore(more: boolean, only?: "free" | "paid") {
+  const q = st.query.trim();
+  if (!st.store || !q) return;
+  const seq = more ? storeSeq : ++storeSeq;
+  for (const kind of only ? [only] : (["free", "paid"] as const)) {
+    const g = storeGroups[kind];
+    if (!more && g.query === q && !g.error) continue; // already have this query
+    if (more && (!g.next || g.loading)) continue;
+    if (!more) Object.assign(g, { query: q, listings: [], next: null, error: null });
+    g.loading = true;
+    drawResults();
+    try {
+      const page = await api.storeSearch(q, kind === "free", more ? g.next : null);
+      if (seq !== storeSeq || g.query !== q) return; // the query changed meanwhile
+      g.listings.push(...page.listings.filter((l) => !g.listings.some((x) => x.uid === l.uid)));
+      g.next = page.next;
+    } catch (e) {
+      if (seq !== storeSeq) return;
+      g.error = String(e);
+    } finally {
+      if (g.query === q) g.loading = false;
+    }
+    drawResults();
+  }
 }
 
 function draw(host: HTMLElement) {
@@ -136,6 +184,17 @@ function draw(host: HTMLElement) {
       },
     });
   });
+  const storeChip = el("button", {
+    className: `chip ${st.store ? "on" : ""}`,
+    textContent: "Fab store",
+    title: st.store ? "Leave out the Fab store" : "Include Fab store listings (Unreal Engine)",
+    onclick: async () => {
+      if (!st.store && !(await ensureAccepted())) return;
+      st.store = !st.store;
+      draw(host);
+      if (st.store) void loadStore(false);
+    },
+  });
   const haveSel = el("select", {});
   for (const [v, label] of [
     ["all", "All"],
@@ -149,7 +208,7 @@ function draw(host: HTMLElement) {
   };
   countLabel = el("span", { className: "count" });
   tableHost = el("div", { className: "table-host" });
-  host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, haveSel, countLabel), tableHost);
+  host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, storeChip, haveSel, countLabel), tableHost);
   drawResults();
   search.focus();
 }
@@ -258,7 +317,46 @@ function drawResults() {
         }),
       );
   }
+  let storeShown = 0;
+  if (st.store && st.have !== "downloaded")
+    for (const kind of ["free", "paid"] as const) {
+      const g = storeGroups[kind];
+      if (g.query !== st.query.trim()) continue;
+      storeShown += g.listings.length;
+      if (!g.listings.length && !g.loading && !g.error) continue;
+      const n = `${g.listings.length}${g.next ? "+" : ""}`;
+      parts.push(
+        el("h3", {
+          className: "group-head",
+          textContent: `Fab store: ${kind === "free" ? "free" : "paid"} (${n})`,
+        }),
+      );
+      if (g.listings.length) {
+        const head = el(
+          "tr",
+          {},
+          el("th", {}),
+          el("th", {}),
+          el("th", { textContent: "Title" }),
+          el("th", { textContent: "Type" }),
+          el("th", { textContent: "Price" }),
+          el("th", {}),
+        );
+        parts.push(el("table", {}, el("thead", {}, head), el("tbody", {}, ...g.listings.map(storeRow))));
+      }
+      if (g.error) parts.push(el("p", { className: "muted group-note", textContent: `Fab store: ${g.error}` }));
+      else if (g.loading) parts.push(el("p", { className: "muted group-note", textContent: "Searching the Fab store…" }));
+      else if (g.next)
+        parts.push(
+          el("button", {
+            className: "more",
+            textContent: "Show more",
+            onclick: () => void loadStore(true, kind),
+          }),
+        );
+    }
   if (st.error) parts.push(el("p", { className: "empty", textContent: `Search failed: ${st.error}` }));
-  else if (!total) parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
+  else if (!total && !storeShown && !(st.store && (storeGroups.free.loading || storeGroups.paid.loading)))
+    parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
   tableHost.replaceChildren(...parts);
 }

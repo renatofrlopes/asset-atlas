@@ -89,6 +89,27 @@ export interface UeProject {
   lastOpened: string | null;
 }
 
+/** A Fab store listing (Unreal Engine listings only). */
+export interface StoreListing {
+  uid: string;
+  title: string;
+  seller: string;
+  thumbnail: string | null;
+  listingType: string;
+  /** Has a free license now. */
+  free: boolean;
+  /** Starting price (USD) for paid listings. */
+  price: string | null;
+  url: string;
+  unreal: boolean;
+}
+
+export interface StorePage {
+  /** Listings not already in the user's Fab library. */
+  listings: StoreListing[];
+  next: string | null;
+}
+
 export interface FreeAddCheck {
   size: string;
   needsDownload: boolean;
@@ -196,6 +217,10 @@ export const api = {
   setLastTab: (tab: string) => invoke<void>("set_last_tab", { tab }),
   startFreeDownload: (lib: LibraryKey, id: string, size: string) =>
     invoke<FreeStart>("start_free_download", { lib, id, size }),
+  storeSearch: (query: string, free: boolean, cursor: string | null) =>
+    invoke<StorePage>("store_search", { query, free, cursor }),
+  getFabStore: () => invoke<string | null>("get_fab_store"),
+  setFabStore: (accepted: boolean) => invoke<void>("set_fab_store", { accepted }),
   checkFreeAdd: (lib: LibraryKey, id: string, projectPath: string) =>
     invoke<FreeAddCheck>("check_free_add", { lib, id, projectPath }),
   /** False when the same add is already queued. */

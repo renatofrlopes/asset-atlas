@@ -178,3 +178,4 @@ td.title a:hover { color: var(--accent-hi); text-decoration: underline; }
 /* All tab: one heading per source group */
 .group-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 14px 16px 4px; }
 .group-note { margin: 10px 16px 0; }
+.nowrap { white-space: nowrap; }
