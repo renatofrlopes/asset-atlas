@@ -68,6 +68,7 @@ pub fn run() {
             freecopy::check_free_add,
             freecopy::start_free_add,
             fabweb::page::fab_debug_get,
+            fabweb::store_search,
             sources::commands::get_catalog,
             sources::commands::get_free_states,
             sources::commands::get_free_library,

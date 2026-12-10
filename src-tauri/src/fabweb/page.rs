@@ -292,21 +292,29 @@ fn request_script(id: u64, method: &str, path: &str, body: Option<&str>) -> Stri
     )
 }
 
+/// The app's fab.com page, created on first use. Debug builds may point it at a separate browser
+/// profile with `ASSETATLAS_FAB_PROFILE` (used to try things signed out).
+pub async fn shared(app: &AppHandle) -> Arc<FabPage> {
+    let state = app.state::<crate::state::AppState>();
+    let mut slot = state.fab.lock().await;
+    slot.get_or_insert_with(|| {
+        let profile = if cfg!(debug_assertions) {
+            std::env::var_os("ASSETATLAS_FAB_PROFILE").map(std::path::PathBuf::from)
+        } else {
+            None
+        };
+        FabPage::new(app.clone(), profile)
+    })
+    .clone()
+}
+
 /// Development aid: a GET through the fab.com page (debug builds only).
 #[tauri::command]
 pub async fn fab_debug_get(app: AppHandle, path: String) -> Result<(u16, String), String> {
     if !cfg!(debug_assertions) {
         return Err("Not available.".into());
     }
-    let page = {
-        let state = app.state::<crate::state::AppState>();
-        let mut slot = state.fab.lock().await;
-        slot.get_or_insert_with(|| {
-            let profile = std::env::var_os("ASSETATLAS_FAB_PROFILE").map(std::path::PathBuf::from);
-            FabPage::new(app.clone(), profile)
-        })
-        .clone()
-    };
+    let page = shared(&app).await;
     page.request("GET", &path, None)
         .await
         .map(|r| (r.status, r.body))
