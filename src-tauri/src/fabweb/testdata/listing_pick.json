@@ -1,0 +1,76 @@
+{
+ "uid": "c8189b81-15f5-466a-b70d-e0958b0f6209",
+ "title": "Toy Maker's Workshop Environment",
+ "listingType": "3d-model",
+ "licenses": [
+  {
+   "isCc": false,
+   "isCc0": false,
+   "group": "standard",
+   "listingLicenseId": "b424a8ca-df0a-411e-8878-6b9d47317187",
+   "name": "Personal",
+   "offerId": "e0a1d9014c134583a33dc7b15775aeb4",
+   "priceTier": {
+    "currencyCode": "USD",
+    "price": 36.71,
+    "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_3999_1701881396219",
+    "discountedPrice": 0.0,
+    "discountType": "PERCENTAGE",
+    "discountSettings": {
+     "discountPercentage": 100.0
+    },
+    "discountStartDate": "2026-12-01T15:00:00Z",
+    "discountEndDate": "2026-12-15T14:59:00Z",
+    "lowestPriorPrice": 11.0,
+    "effectiveDiscountPercentage": 100
+   },
+   "slug": "personal",
+   "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+  },
+  {
+   "isCc": false,
+   "isCc0": false,
+   "group": "standard",
+   "listingLicenseId": "93db3139-4692-468b-972f-dddd126a1209",
+   "name": "Professional",
+   "offerId": "d2f3221b4f154188bf8b9c34a37849d7",
+   "priceTier": {
+    "currencyCode": "USD",
+    "price": 73.44,
+    "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_7999_1701881414060",
+    "discountedPrice": 0.0,
+    "discountType": "PERCENTAGE",
+    "discountSettings": {
+     "discountPercentage": 100.0
+    },
+    "discountStartDate": "2026-12-01T15:00:00Z",
+    "discountEndDate": "2026-12-15T14:59:00Z",
+    "lowestPriorPrice": 22.02,
+    "effectiveDiscountPercentage": 100
+   },
+   "slug": "professional",
+   "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+  }
+ ],
+ "startingPrice": {
+  "currencyCode": "USD",
+  "price": 36.71,
+  "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_3999_1701881396219",
+  "discountedPrice": 0.0,
+  "discountType": "PERCENTAGE",
+  "discountSettings": {
+   "discountPercentage": 100.0
+  },
+  "discountStartDate": "2026-12-01T15:00:00Z",
+  "discountEndDate": "2026-12-15T14:59:00Z",
+  "lowestPriorPrice": 11.0,
+  "effectiveDiscountPercentage": 100
+ },
+ "assetFormats": [
+  {
+   "assetFormatType": {
+    "code": "unreal-engine"
+   }
+  }
+ ]
+}

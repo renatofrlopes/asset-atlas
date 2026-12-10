@@ -1,0 +1,391 @@
+{
+ "uid": "3b2a4ed1-609c-4b88-bd12-2dea0f4c7b24",
+ "name": "Home (12/08)",
+ "blades": [
+  {
+   "uid": "4fb4045f-d984-4166-99cf-814eacc47dee",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "b6908aca-6e4b-4651-b57a-fee196985d85",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "blockContentType": "listings",
+   "isLimitedFreeContent": true,
+   "size": "listings_large",
+   "tiles": [
+    {
+     "uid": "e1301989-d452-4510-9883-0971c7d94a11",
+     "title": "",
+     "url": "",
+     "listing": {
+      "uid": "c8189b81-15f5-466a-b70d-e0958b0f6209",
+      "title": "Toy Maker's Workshop Environment",
+      "listingType": "3d-model",
+      "startingPrice": {
+       "price": 39.99,
+       "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_3999_1701881396219",
+       "offerId": "e0a1d9014c134583a33dc7b15775aeb4"
+      },
+      "assetFormats": [
+       {
+        "assetFormatType": {
+         "code": "unreal-engine",
+         "name": "Unreal Engine"
+        }
+       }
+      ],
+      "thumbnails": [
+       {
+        "images": [
+         {
+          "uid": "cee77d16-38fa-463a-be98-0a72f6fcd546",
+          "width": 144,
+          "height": 81,
+          "size": 2438,
+          "url": "https://media.fab.com/image_previews/gallery_images/481e3c40-ad92-4a1b-9a36-991e767496ca/cee77d16-38fa-463a-be98-0a72f6fcd546.jpg"
+         },
+         {
+          "uid": "2d811add-a957-45d2-90d1-9c91dd52272a",
+          "width": 160,
+          "height": 90,
+          "size": 8693,
+          "url": "https://media.fab.com/image_previews/gallery_images/481e3c40-ad92-4a1b-9a36-991e767496ca/2d811add-a957-45d2-90d1-9c91dd52272a.jpg"
+         }
+        ]
+       }
+      ],
+      "user": {
+       "sellerName": "Switchboard Studios",
+       "sellerId": null,
+       "isSeller": true
+      },
+      "licenses": [
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "b424a8ca-df0a-411e-8878-6b9d47317187",
+        "name": "Personal",
+        "offerId": "e0a1d9014c134583a33dc7b15775aeb4",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 36.71,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_3999_1701881396219",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 11.0,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "personal",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+       },
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "93db3139-4692-468b-972f-dddd126a1209",
+        "name": "Professional",
+        "offerId": "d2f3221b4f154188bf8b9c34a37849d7",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 73.44,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_7999_1701881414060",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 22.02,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "professional",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+       }
+      ],
+      "ratings": {
+       "averageRating": 4.93,
+       "total": 15
+      }
+     }
+    },
+    {
+     "uid": "5d78a22f-20c6-4c77-876f-4f1fef17d6b3",
+     "title": "",
+     "url": "",
+     "listing": {
+      "uid": "6b54716a-dd21-414d-b78f-384068de14b7",
+      "title": "NPC Eyes Sight System PRO – Accurate NPC Vision with Light, Shadow, Body Points",
+      "listingType": "tool-and-plugin",
+      "startingPrice": {
+       "price": 24.99,
+       "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_2499_1701881390209",
+       "offerId": "d34db1ce8774462c9c0e6aaa709dc841"
+      },
+      "assetFormats": [
+       {
+        "assetFormatType": {
+         "code": "unreal-engine",
+         "name": "Unreal Engine"
+        }
+       }
+      ],
+      "thumbnails": [
+       {
+        "images": [
+         {
+          "uid": "96cd00ea-2f19-4263-b164-f69623ed09ad",
+          "width": 144,
+          "height": 81,
+          "size": 2821,
+          "url": "https://media.fab.com/image_previews/gallery_images/ba3c6c4c-b008-4aa1-96e4-e0dd846f9473/96cd00ea-2f19-4263-b164-f69623ed09ad.jpg"
+         },
+         {
+          "uid": "0fc0d2b9-fbb2-4d37-8c28-a11ccb320ea1",
+          "width": 160,
+          "height": 90,
+          "size": 9449,
+          "url": "https://media.fab.com/image_previews/gallery_images/ba3c6c4c-b008-4aa1-96e4-e0dd846f9473/0fc0d2b9-fbb2-4d37-8c28-a11ccb320ea1.jpg"
+         }
+        ]
+       }
+      ],
+      "user": {
+       "sellerName": "BitProtectStudio",
+       "sellerId": null,
+       "isSeller": true
+      },
+      "licenses": [
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "9360a5c4-8228-4ea7-b376-75a6848d9e01",
+        "name": "Personal",
+        "offerId": "d34db1ce8774462c9c0e6aaa709dc841",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 22.94,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_2499_1701881390209",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 19.5,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "personal",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+       },
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "b548511d-505a-490b-8c30-be8a5ae8c2e1",
+        "name": "Professional",
+        "offerId": "bac7a58a205d43068912579a42d57dd1",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 91.81,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_9999_1701881420881",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 78.03,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "professional",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+       }
+      ],
+      "ratings": {
+       "averageRating": 5.0,
+       "total": 13
+      }
+     }
+    },
+    {
+     "uid": "16cd455b-9481-4c1d-9f66-b33c745755b0",
+     "title": "",
+     "url": "",
+     "listing": {
+      "uid": "99cf1f16-23a4-4a61-9e66-bd86ccfa44c2",
+      "title": "Modular Subway Tunnels",
+      "listingType": "3d-model",
+      "startingPrice": {
+       "price": 59.99,
+       "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_5999_1701881404836",
+       "offerId": "ffb7535703a44e8396fa23f8bb51909e"
+      },
+      "assetFormats": [
+       {
+        "assetFormatType": {
+         "code": "unreal-engine",
+         "name": "Unreal Engine"
+        }
+       },
+       {
+        "assetFormatType": {
+         "code": "unity",
+         "name": "Unity"
+        }
+       },
+       {
+        "assetFormatType": {
+         "code": "fbx",
+         "name": "FBX"
+        }
+       }
+      ],
+      "thumbnails": [
+       {
+        "images": [
+         {
+          "uid": "8472caf6-8518-4cf2-babd-d57397d7c077",
+          "width": 144,
+          "height": 81,
+          "size": 2047,
+          "url": "https://media.fab.com/image_previews/gallery_images/e59947d0-f90e-4a1e-b2a2-8f42a828d089/8472caf6-8518-4cf2-babd-d57397d7c077.jpg"
+         },
+         {
+          "uid": "7ada7a75-246b-4530-ab1a-e3b29f4d0a71",
+          "width": 160,
+          "height": 90,
+          "size": 6757,
+          "url": "https://media.fab.com/image_previews/gallery_images/e59947d0-f90e-4a1e-b2a2-8f42a828d089/7ada7a75-246b-4530-ab1a-e3b29f4d0a71.jpg"
+         }
+        ]
+       }
+      ],
+      "user": {
+       "sellerName": "Abandoned World",
+       "sellerId": null,
+       "isSeller": true
+      },
+      "licenses": [
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "30239c28-aec7-4b27-a8ae-3da22def9421",
+        "name": "Personal",
+        "offerId": "ffb7535703a44e8396fa23f8bb51909e",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 55.08,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_5999_1701881404836",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 16.51,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "personal",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f6"
+       },
+       {
+        "isCc": false,
+        "isCc0": false,
+        "group": "standard",
+        "listingLicenseId": "4c2d177c-b21b-4639-80be-a715f66a4bee",
+        "name": "Professional",
+        "offerId": "b7e1f37204c144cd9003499cfdda45ad",
+        "priceTier": {
+         "currencyCode": "USD",
+         "price": 71.61,
+         "priceTierId": "45da1a2f292a46c78dab0c98c5181e9a_USD_7799_1701881413117",
+         "discountedPrice": 0.0,
+         "discountType": "PERCENTAGE",
+         "discountSettings": {
+          "discountPercentage": 100.0
+         },
+         "discountStartDate": "2026-12-01T15:00:00Z",
+         "discountEndDate": "2026-12-15T14:59:00Z",
+         "lowestPriorPrice": 21.47,
+         "effectiveDiscountPercentage": 100
+        },
+        "slug": "professional",
+        "uid": "eec3bdd5-ba7a-45a8-b15d-67462b9630f9"
+       }
+      ],
+      "ratings": {
+       "averageRating": 5.0,
+       "total": 23
+      }
+     }
+    }
+   ],
+   "url": "/limited-time-free",
+   "searchQuery": null,
+   "title": "Limited-time free (until 12/15 at 11:59 AM ET)",
+   "uid": "f85e3e6d-db25-41fc-b9e5-18bc1ded59ab"
+  },
+  {
+   "uid": "9fefef42-2c6b-41af-b402-bb358f82aca5",
+   "blockContentType": "creators",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "a8c96393-a748-452f-9240-0aaa15b5ebd4",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "1901ebec-6b5b-4ff6-a9b2-3a43d7fb02f0",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "dc55b3f9-d912-4d6e-862f-dad6b75e9d83",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "26cc6b80-8a64-45fc-a0c2-b375c260aed5",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  },
+  {
+   "uid": "ef91f315-6611-4383-8abc-a27705b3a8c4",
+   "blockContentType": "listings",
+   "isLimitedFreeContent": false,
+   "title": "Other",
+   "tiles": []
+  }
+ ]
+}
