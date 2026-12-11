@@ -99,3 +99,29 @@ pub fn set_fab_store(
     cfg.fab_store = Some(if accepted { "accepted" } else { "declined" }.into());
     cfg.save(&state.data_dir).map_err(|e| e.to_string())
 }
+
+/// Checks fab.com is signed in to the same Epic account as the app (claims go to fab.com's
+/// account). Ok, or the message to show; never returns either account id.
+pub async fn same_account(app: &AppHandle) -> Result<(), String> {
+    let launcher = {
+        let state = app.state::<crate::state::AppState>();
+        let mut egs = state.egs.lock().await;
+        crate::auth::ensure_session(&state, &mut egs).await.ok()
+    };
+    let page = page::shared(app).await;
+    let r = page
+        .request("GET", "/i/users/me", None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let fab = match api::classify(&r) {
+        Ok(body) => api::parse_epic_id(body),
+        Err(FabError::SignedOut) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    claim::check_account(launcher.as_deref(), fab.as_deref())
+}
+
+#[tauri::command]
+pub async fn fab_account_check(app: AppHandle) -> Result<(), String> {
+    same_account(&app).await
+}
