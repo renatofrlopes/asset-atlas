@@ -43,6 +43,8 @@ const st = {
   noFabCache: false,
   /** Fab store results on (off until the user accepts the fab.com notice). */
   store: false,
+  /** "free": leave out paid store listings (and don't ask fab.com for them). */
+  price: "any" as "any" | "free",
 };
 
 /** One store group (free or paid): the pages loaded so far for `query`. */
@@ -132,6 +134,7 @@ async function loadStore(more: boolean, only?: "free" | "paid") {
   if (!st.store || !q) return;
   const seq = more ? storeSeq : ++storeSeq;
   for (const kind of only ? [only] : (["free", "paid"] as const)) {
+    if (kind === "paid" && st.price === "free") continue;
     const g = storeGroups[kind];
     if (!more && g.query === q && !g.error) continue; // already have this query
     if (more && (!g.next || g.loading)) continue;
@@ -206,9 +209,20 @@ function draw(host: HTMLElement) {
     st.have = haveSel.value as Have;
     drawResults();
   };
+  const priceSel = el("select", { title: "Price" });
+  for (const [v, label] of [
+    ["any", "Any price"],
+    ["free", "Free only"],
+  ] as ["any" | "free", string][])
+    priceSel.append(el("option", { value: v, textContent: label, selected: st.price === v }));
+  priceSel.onchange = () => {
+    st.price = priceSel.value as "any" | "free";
+    drawResults();
+    if (st.store) void loadStore(false);
+  };
   countLabel = el("span", { className: "count" });
   tableHost = el("div", { className: "table-host" });
-  host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, storeChip, haveSel, countLabel), tableHost);
+  host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, storeChip, haveSel, priceSel, countLabel), tableHost);
   drawResults();
   search.focus();
 }
@@ -321,7 +335,7 @@ function drawResults() {
   if (st.store && st.have !== "downloaded")
     for (const kind of ["free", "paid"] as const) {
       const g = storeGroups[kind];
-      if (g.query !== st.query.trim()) continue;
+      if (g.query !== st.query.trim() || (kind === "paid" && st.price === "free")) continue;
       storeShown += g.listings.length;
       if (!g.listings.length && !g.loading && !g.error) continue;
       const n = `${g.listings.length}${g.next ? "+" : ""}`;
@@ -356,7 +370,7 @@ function drawResults() {
         );
     }
   if (st.error) parts.push(el("p", { className: "empty", textContent: `Search failed: ${st.error}` }));
-  else if (!total && !storeShown && !(st.store && (storeGroups.free.loading || storeGroups.paid.loading)))
+  else if (!total && !storeShown && !(st.store && (storeGroups.free.loading || (st.price === "any" && storeGroups.paid.loading))))
     parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
   tableHost.replaceChildren(...parts);
 }
