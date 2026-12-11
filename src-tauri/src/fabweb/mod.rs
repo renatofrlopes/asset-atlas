@@ -43,6 +43,10 @@ pub struct StorePage {
     pub listings: Vec<StoreListing>,
     /// Cursor for the next page, if there is one.
     pub next: Option<String>,
+    /// Free listings here the fab.com account already owns (newer than the cached library).
+    pub owned: Vec<String>,
+    /// fab.com answered as signed in (only asked for free results).
+    pub signed_in: bool,
 }
 
 /// Listing uids of the cached Fab library (from each entry's fab.com link).
@@ -77,10 +81,22 @@ pub async fn store_search(
         .map_err(|e| e.to_string())?;
     let (listings, next) = api::parse_search(api::classify(&r).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let listings = listings.into_iter().filter(|l| l.free == free).collect();
+    let listings: Vec<StoreListing> = listings.into_iter().filter(|l| l.free == free).collect();
+    let listings = api::drop_owned_library(listings, &library_uids(&app));
+    let (owned, signed_in) = if free && !listings.is_empty() {
+        let uids: Vec<String> = listings.iter().map(|l| l.uid.clone()).collect();
+        match claim::owned_on_fab(page.as_ref(), &uids).await {
+            Ok(o) => (o.into_iter().collect(), true),
+            Err(_) => (vec![], false),
+        }
+    } else {
+        (vec![], false)
+    };
     Ok(StorePage {
-        listings: api::drop_owned_library(listings, &library_uids(&app)),
+        listings,
         next,
+        owned,
+        signed_in,
     })
 }
 
@@ -154,4 +170,147 @@ pub async fn fab_debug_claim(app: AppHandle, uid: String) -> Result<(u16, String
         .await
         .map_err(|e| e.to_string())?;
     Ok((r.status, r.body))
+}
+
+// ───────────────────────── claim job ─────────────────────────
+
+use crate::download::{JobInfo, emit};
+use tokio_util::sync::CancellationToken;
+
+/// Seconds between claims, so a long run stays gentle on fab.com.
+const CLAIM_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+/// The most listings one "Claim all" run takes.
+const CLAIM_CAP: usize = 500;
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ClaimItem {
+    pub uid: String,
+    pub title: String,
+}
+
+fn bare(i: ClaimItem) -> StoreListing {
+    StoreListing {
+        url: format!("https://www.fab.com/listings/{}", i.uid),
+        uid: i.uid,
+        title: i.title,
+        seller: String::new(),
+        thumbnail: None,
+        listing_type: String::new(),
+        free: true,
+        price: None,
+        unreal: true,
+    }
+}
+
+/// Queues a claim run: the given listings, or every free result of `query` (up to 500).
+/// Returns false if the same run is already queued.
+#[tauri::command]
+pub async fn start_claim(
+    app: AppHandle,
+    items: Option<Vec<ClaimItem>>,
+    query: Option<String>,
+) -> Result<bool, String> {
+    let (key, title) = match (&items, &query) {
+        (Some(v), _) if v.len() == 1 => (format!("claim:{}", v[0].uid), v[0].title.clone()),
+        (Some(v), _) if !v.is_empty() => {
+            let n = CLAIM_RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (
+                format!("claim:list:{n}"),
+                format!("{} free listings", v.len()),
+            )
+        }
+        (None, Some(q)) if !q.trim().is_empty() => (
+            format!("claim:query:{}", q.trim().to_lowercase()),
+            format!("Free Fab results for \"{}\"", q.trim()),
+        ),
+        _ => return Err("Nothing to claim.".into()),
+    };
+    let info = JobInfo {
+        asset_id: key.clone(),
+        key: key.clone(),
+        kind: "claim",
+        target: None,
+        title,
+        engine_version: String::new(),
+    };
+    let (h, i) = (app.clone(), info.clone());
+    let accepted = app
+        .state::<crate::state::AppState>()
+        .downloads
+        .spawn(&key, move |tok| run_claim(h, i, items, query, tok));
+    if accepted {
+        emit(&app, &info, "queued", 0, 0, 0, None);
+    }
+    Ok(accepted)
+}
+
+static CLAIM_RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+async fn run_claim(
+    app: AppHandle,
+    info: JobInfo,
+    items: Option<Vec<ClaimItem>>,
+    query: Option<String>,
+    tok: CancellationToken,
+) {
+    match claim_job(&app, &info, items, query, &tok).await {
+        Ok(msg) if tok.is_cancelled() => emit(&app, &info, "cancelled", 0, 0, 0, Some(msg)),
+        Ok(msg) => emit(&app, &info, "done", 0, 0, 0, Some(msg)),
+        Err(e) => emit(&app, &info, "failed", 0, 0, 0, Some(e)),
+    }
+}
+
+async fn claim_job(
+    app: &AppHandle,
+    info: &JobInfo,
+    items: Option<Vec<ClaimItem>>,
+    query: Option<String>,
+    tok: &CancellationToken,
+) -> Result<String, String> {
+    emit(app, info, "checking", 0, 0, 0, None);
+    same_account(app).await?;
+    let page = page::shared(app).await;
+    let (listings, capped) = match (items, query) {
+        (Some(v), _) => (v.into_iter().map(bare).collect::<Vec<_>>(), false),
+        (None, Some(q)) => claim::collect_free(page.as_ref(), q.trim(), CLAIM_CAP)
+            .await
+            .map_err(|e| e.to_string())?,
+        _ => return Err("Nothing to claim.".into()),
+    };
+    let mut owned = library_uids(app);
+    let ask: Vec<String> = listings
+        .iter()
+        .filter(|l| !owned.contains(&l.uid))
+        .map(|l| l.uid.clone())
+        .collect();
+    owned.extend(
+        claim::owned_on_fab(page.as_ref(), &ask)
+            .await
+            .map_err(|e| e.to_string())?,
+    );
+    let total = listings.len() as u64;
+    emit(app, info, "claiming", 0, total, 0, None);
+    let on_item =
+        |done: usize, total: usize| emit(app, info, "claiming", done as u64, total as u64, 0, None);
+    let rep =
+        claim::claim_listings(page.as_ref(), listings, &owned, CLAIM_PAUSE, tok, &on_item).await;
+    let mut msg = claim::summary(&rep);
+    if capped {
+        msg.push_str(&format!(" (the first {CLAIM_CAP} free results)"));
+    }
+    app.state::<crate::state::AppState>()
+        .claim_reports
+        .lock()
+        .unwrap()
+        .insert(info.key.clone(), claim::ReportView::from(&rep));
+    Ok(msg)
+}
+
+/// The report of a finished claim run, for its "Details" dialog.
+#[tauri::command]
+pub fn claim_report(
+    state: tauri::State<'_, crate::state::AppState>,
+    key: String,
+) -> Option<claim::ReportView> {
+    state.claim_reports.lock().unwrap().get(&key).cloned()
 }

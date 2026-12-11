@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
 import { chooseFreeFolder, hideFreeTab, onFreeJobEnded, renderFreeTab, setFreeAddHandler } from "./free";
-import { hideAllTab, redrawAllTab, renderAllTab, type AllCtx } from "./all";
+import { hideAllTab, redrawAllTab, renderAllTab, storeChanged, type AllCtx } from "./all";
 import {
   api,
   events,
@@ -164,6 +164,10 @@ const allCtx: AllCtx = {
   clearFabRows: () => sizeObserver.disconnect(),
   signedIn: () => state.user !== null,
   toast: (m) => toast(m),
+  jobActive: (key) => {
+    const p = state.jobs.get(key);
+    return !!p && isActive(p);
+  },
 };
 
 // ───────────── helpers ─────────────
@@ -238,7 +242,12 @@ function visibleItems(): LibraryItem[] {
 
 const isActive = (p?: Progress) =>
   !!p &&
-  (p.state === "queued" || p.state === "fetchingManifest" || p.state === "downloading" || p.state === "copying");
+  (p.state === "queued" ||
+    p.state === "fetchingManifest" ||
+    p.state === "downloading" ||
+    p.state === "copying" ||
+    p.state === "checking" ||
+    p.state === "claiming");
 
 // ───────────── actions ─────────────
 
@@ -274,6 +283,39 @@ async function refreshLibraryQuietly() {
   } catch {
     // offline or rate-limited: the cached list stays; "Refresh library" reports errors.
   }
+}
+
+const OUTCOME_TEXT: Record<string, string> = {
+  claimed: "Claimed",
+  alreadyOwned: "Already owned",
+  needsCheckout: "Not free to claim: open it on fab.com",
+  notUnreal: "No Unreal Engine version",
+};
+
+/** The per-listing results of a finished claim run. */
+async function showClaimReport(p: Progress) {
+  const r = await api.claimReport(p.key).catch(() => null);
+  if (!r) return toast("No details for this run.");
+  const rows = r.items.map((i) =>
+    el(
+      "tr",
+      {},
+      el("td", { textContent: i.title }),
+      el("td", {
+        className: i.outcome.kind === "claimed" ? "good" : i.outcome.kind === "failed" ? "error" : "muted",
+        textContent: i.outcome.kind === "failed" ? `Failed: ${i.outcome.message}` : OUTCOME_TEXT[i.outcome.kind],
+      }),
+    ),
+  );
+  await ask(
+    `Claim: ${p.title}`,
+    [
+      el("p", { textContent: p.message ?? "" }),
+      r.stopped ? el("p", { className: "error", textContent: `Stopped early: ${r.stopped}` }) : "",
+      el("div", { className: "report-list" }, el("table", {}, el("tbody", {}, ...rows))),
+    ],
+    [{ label: "Close", value: "close", primary: true }],
+  );
 }
 
 /** Re-reads the cached library merged with the current VaultCache scan, without a loading flash. */
@@ -825,6 +867,8 @@ const STATE_TEXT: Record<string, string> = {
   queued: "Queued",
   fetchingManifest: "Fetching manifest…",
   copying: "Copying",
+  checking: "Checking fab.com account…",
+  claiming: "Claiming",
   downloading: "Downloading",
   done: "Done",
   failed: "Failed",
@@ -913,6 +957,8 @@ function jobButton(p: Progress): { kind: string; node: HTMLElement | null } {
     };
   if (p.kind === "free" && ended)
     return { kind: "retry", node: el("button", { textContent: "Retry", onclick: () => retryFree(p.key) }) };
+  if (p.kind === "claim" && (p.state === "done" || p.state === "cancelled"))
+    return { kind: "details", node: el("button", { textContent: "Details", onclick: () => void showClaimReport(p) }) };
   return { kind: "none", node: null };
 }
 
@@ -947,14 +993,18 @@ function drawQueue() {
     const pct = p.totalBytes ? Math.floor((p.doneBytes / p.totalBytes) * 100) : 0;
     r.row.className = `job ${p.state}`;
     r.title.textContent =
-      p.kind === "free"
+      p.kind === "claim"
+        ? `Claim: ${p.title}`
+        : p.kind === "free"
         ? `${p.title} (${p.engineVersion})`
         : p.kind === "freeCopy"
           ? `${p.title} (${p.engineVersion}) → ${p.target}`
           : `${p.title} (UE ${p.engineVersion})${p.kind === "copy" ? ` → ${p.target}` : ""}`;
     r.bar.value = p.state === "done" ? 100 : pct;
     r.info.textContent =
-      (p.state === "downloading" || p.state === "copying") && p.totalBytes
+      p.state === "claiming" && p.totalBytes
+        ? `Claiming ${p.doneBytes}/${p.totalBytes}`
+        : (p.state === "downloading" || p.state === "copying") && p.totalBytes
         ? `${p.state === "copying" ? "Copying " : ""}${pct}% · ${fmtBytes(p.doneBytes)} / ${fmtBytes(p.totalBytes)} · ${fmtBytes(p.bytesPerSec)}/s`
         : (STATE_TEXT[p.state] ?? p.state) + (p.message ? `: ${p.message}` : "");
     const b = jobButton(p);
@@ -1064,6 +1114,15 @@ async function boot() {
     state.jobs.set(p.key, p);
     renderQueue();
     const ended = p.state === "done" || p.state === "failed" || p.state === "cancelled";
+    if (p.kind === "claim") {
+      if (p.state === "queued") redrawAllTab();
+      if (ended) {
+        if (p.message) toast(p.message);
+        storeChanged();
+        if (p.state !== "failed" && !/^Claimed 0\b/.test(p.message ?? "")) void refreshLibraryQuietly();
+      }
+      return;
+    }
     if (p.kind === "free" || p.kind === "freeCopy") {
       if (ended) onFreeJobEnded();
       if (p.kind === "freeCopy" && p.state === "done" && p.message) toast(p.message);

@@ -27,6 +27,39 @@ pub struct ClaimReport {
     pub stopped: Option<FabError>,
 }
 
+/// A report as the app shows it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportView {
+    pub items: Vec<ReportItem>,
+    pub stopped: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportItem {
+    pub uid: String,
+    pub title: String,
+    pub outcome: Outcome,
+}
+
+impl From<&ClaimReport> for ReportView {
+    fn from(r: &ClaimReport) -> Self {
+        ReportView {
+            items: r
+                .items
+                .iter()
+                .map(|(uid, title, outcome)| ReportItem {
+                    uid: uid.clone(),
+                    title: title.clone(),
+                    outcome: outcome.clone(),
+                })
+                .collect(),
+            stopped: r.stopped.as_ref().map(|e| e.to_string()),
+        }
+    }
+}
+
 /// Errors that end the whole run (asking again would not help, or would make it worse).
 fn stops(e: &FabError) -> bool {
     matches!(
@@ -157,6 +190,25 @@ pub async fn collect_free(
             None => return Ok((out, false)),
         }
     }
+}
+
+/// Which of `uids` the fab.com account owns, asked 24 listings at a time.
+pub async fn owned_on_fab(r: &dyn Requester, uids: &[String]) -> Result<HashSet<String>, FabError> {
+    let mut owned = HashSet::new();
+    for batch in uids.chunks(24) {
+        // built before the await: the serializer isn't Send
+        let query = {
+            let mut q = url::form_urlencoded::Serializer::new(String::new());
+            for u in batch {
+                q.append_pair("listing_ids", u);
+            }
+            q.finish()
+        };
+        let path = format!("/i/users/me/listings-states?{query}");
+        let resp = r.request("GET", &path, None).await?;
+        owned.extend(api::parse_states(api::classify(&resp)?)?);
+    }
+    Ok(owned)
 }
 
 /// One line for the end of a run, e.g. "Claimed 21, already owned 1, needs checkout 1".
@@ -485,6 +537,42 @@ mod tests {
         let (items, capped) = collect_free(&f, "tree", 500).await.unwrap();
         assert_eq!(items.len(), 29);
         assert!(!capped);
+    }
+
+    #[tokio::test]
+    async fn owned_on_fab_asks_in_batches_of_24() {
+        let uids: Vec<String> = (0..30).map(|i| format!("u{i}")).collect();
+        let f = Fake::new(vec![
+            ok(
+                200,
+                r#"[{"uid":"u3","acquired":true},{"uid":"u4","acquired":false}]"#,
+            ),
+            ok(200, r#"[{"uid":"u29","acquired":true}]"#),
+        ]);
+        let owned = owned_on_fab(&f, &uids).await.unwrap();
+        assert_eq!(owned, HashSet::from(["u3".to_string(), "u29".to_string()]));
+        let calls = f.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(
+            calls[0].starts_with("GET /i/users/me/listings-states?listing_ids=u0&listing_ids=u1&")
+        );
+        assert_eq!(calls[0].matches("listing_ids=").count(), 24);
+        assert_eq!(calls[1].matches("listing_ids=").count(), 6);
+        assert!(
+            owned_on_fab(&Fake::new(vec![]), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn owned_on_fab_signed_out() {
+        let f = Fake::new(vec![ok(401, "{}")]);
+        assert_eq!(
+            owned_on_fab(&f, &["a".to_string()]).await,
+            Err(FabError::SignedOut)
+        );
     }
 
     #[test]

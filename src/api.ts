@@ -35,6 +35,8 @@ export interface DownloadJob {
 }
 
 export type JobState =
+  | "checking"
+  | "claiming"
   | "queued"
   | "fetchingManifest"
   | "downloading"
@@ -46,7 +48,7 @@ export type JobState =
 export interface Progress {
   /** Queue row id: asset id for downloads, `copy:{assetId}:{project}` for copies. */
   key: string;
-  kind: "download" | "copy" | "free" | "freeCopy";
+  kind: "download" | "copy" | "free" | "freeCopy" | "claim";
   /** Project name for copies. */
   target: string | null;
   assetId: string;
@@ -108,6 +110,19 @@ export interface StorePage {
   /** Listings not already in the user's Fab library. */
   listings: StoreListing[];
   next: string | null;
+  /** Free listings here the fab.com account already owns. */
+  owned: string[];
+  /** fab.com answered as signed in (asked for free results only). */
+  signedIn: boolean;
+}
+
+export type ClaimOutcome =
+  | { kind: "claimed" | "alreadyOwned" | "needsCheckout" | "notUnreal" }
+  | { kind: "failed"; message: string };
+
+export interface ClaimReport {
+  items: { uid: string; title: string; outcome: ClaimOutcome }[];
+  stopped: string | null;
 }
 
 export interface FreeAddCheck {
@@ -220,6 +235,12 @@ export const api = {
   storeSearch: (query: string, free: boolean, cursor: string | null) =>
     invoke<StorePage>("store_search", { query, free, cursor }),
   getFabStore: () => invoke<string | null>("get_fab_store"),
+  /** Claims the given listings, or every free result of `query`. False if already queued. */
+  startClaim: (items: { uid: string; title: string }[] | null, query: string | null) =>
+    invoke<boolean>("start_claim", { items, query }),
+  claimReport: (key: string) => invoke<ClaimReport | null>("claim_report", { key }),
+  /** Shows the fab.com window, to sign in. */
+  fabShow: () => invoke<void>("fab_show"),
   setFabStore: (accepted: boolean) => invoke<void>("set_fab_store", { accepted }),
   checkFreeAdd: (lib: LibraryKey, id: string, projectPath: string) =>
     invoke<FreeAddCheck>("check_free_add", { lib, id, projectPath }),
