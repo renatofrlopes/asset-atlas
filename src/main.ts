@@ -1,5 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
+import { showFreePicks } from "./fabstore";
 import { chooseFreeFolder, hideFreeTab, onFreeJobEnded, renderFreeTab, setFreeAddHandler } from "./free";
 import { hideAllTab, markOwned, redrawAllTab, renderAllTab, storeChanged, type AllCtx } from "./all";
 import {
@@ -21,6 +22,8 @@ type Filter = "all" | "downloaded" | "incomplete" | "missing";
 const PAGE = 200;
 
 const state = {
+  /** Fab's limited-time free picks not yet owned (or seen): the "Free this period" badge. */
+  picksBadge: 0,
   user: null as string | null,
   items: [] as LibraryItem[],
   search: "",
@@ -273,6 +276,15 @@ async function loadLibrary(refresh: boolean): Promise<boolean> {
     render();
   }
   return fresh;
+}
+
+/** Re-reads the free picks badge (quiet: a failed check keeps the last count). */
+async function updatePicksBadge() {
+  const n = await api.picksBadge().catch(() => state.picksBadge);
+  if (n !== state.picksBadge) {
+    state.picksBadge = n;
+    if (currentTab === "fab" && state.user) render();
+  }
 }
 
 /** Updates the list from Epic in the background (new purchases), keeping the cached list on error. */
@@ -684,6 +696,18 @@ function render() {
       el(
         "div",
         { className: "user" },
+        el(
+          "button",
+          {
+            title: "Fab's limited-time free listings",
+            onclick: async () => {
+              await showFreePicks(toast);
+              void updatePicksBadge();
+            },
+          },
+          "Free this period",
+          state.picksBadge > 0 && el("span", { className: "badge", textContent: String(state.picksBadge) }),
+        ),
         el("button", { textContent: state.loading ? "Loading…" : "Refresh library", disabled: state.loading, onclick: () => loadLibrary(true) }),
         el("span", { textContent: state.user }),
         el("button", {
@@ -1103,6 +1127,9 @@ async function boot() {
   });
   await events.onAuthWarning((msg) => toast(msg));
   void startUpdateCheck({ busy: () => [...state.jobs.values()].some(isActive), toast });
+  // Free picks: checked a little after start, then hourly (fab.com is asked at most every 6 hours).
+  window.setTimeout(() => void updatePicksBadge(), 15_000);
+  window.setInterval(() => void updatePicksBadge(), 3_600_000);
   await events.onAuthError((msg) => {
     state.error = msg;
     render();

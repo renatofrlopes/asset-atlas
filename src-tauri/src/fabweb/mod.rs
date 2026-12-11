@@ -3,6 +3,9 @@
 pub mod api;
 pub mod claim;
 pub mod page;
+pub mod picks;
+#[cfg(test)]
+mod testutil;
 
 /// A fab.com answer as the page saw it.
 #[derive(Debug, Clone, PartialEq)]
@@ -313,4 +316,74 @@ pub fn claim_report(
     key: String,
 ) -> Option<claim::ReportView> {
     state.claim_reports.lock().unwrap().get(&key).cloned()
+}
+
+// ───────────────────────── free picks ─────────────────────────
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Runs a picks check and records it; errors are returned (callers decide to stay quiet).
+async fn refresh_picks(app: &AppHandle) -> Result<(), FabError> {
+    let page = page::shared(app).await;
+    let c = picks::check(page.as_ref()).await?;
+    let dir = app.state::<crate::state::AppState>().data_dir.clone();
+    let mut st = picks::PicksState::load(&dir);
+    picks::apply(&mut st, c, now_secs());
+    st.save(&dir).map_err(|e| FabError::Other(e.to_string()))
+}
+
+/// The free-picks badge count. Checks fab.com when the last check is 6 hours old (only once the
+/// fab.com notice was accepted), quietly: a failed check keeps the last known picks. The hidden
+/// page is closed again afterwards unless it was already open.
+#[tauri::command]
+pub async fn picks_badge(app: AppHandle) -> usize {
+    let state = app.state::<crate::state::AppState>();
+    if state.config.lock().unwrap().fab_store.as_deref() != Some("accepted") {
+        return 0;
+    }
+    let dir = state.data_dir.clone();
+    if picks::due(&picks::PicksState::load(&dir), now_secs()) {
+        let was_open = app.get_webview_window(page::WINDOW).is_some();
+        let _ = refresh_picks(&app).await;
+        if !was_open {
+            page::shared(&app).await.close();
+        }
+    }
+    let st = picks::PicksState::load(&dir);
+    picks::badge(&st.picks, st.owned_set().as_ref(), &st.seen)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PicksView {
+    pub picks: Vec<StoreListing>,
+    /// Picks the fab.com account owns; `None` when fab.com is signed out.
+    pub owned: Option<Vec<String>>,
+    pub ends: Option<String>,
+    /// When fab.com was last asked (seconds since 1970).
+    pub checked_at: Option<u64>,
+}
+
+/// The current picks for the dialog (asking fab.com first when `refresh`, or if never asked).
+/// Marks them seen, so the badge then counts only new ones.
+#[tauri::command]
+pub async fn free_picks(app: AppHandle, refresh: bool) -> Result<PicksView, String> {
+    let dir = app.state::<crate::state::AppState>().data_dir.clone();
+    if refresh || picks::PicksState::load(&dir).checked_at.is_none() {
+        refresh_picks(&app).await.map_err(|e| e.to_string())?;
+    }
+    let mut st = picks::PicksState::load(&dir);
+    st.seen = st.picks.iter().map(|p| p.uid.clone()).collect();
+    st.save(&dir).map_err(|e| e.to_string())?;
+    Ok(PicksView {
+        picks: st.picks,
+        owned: st.owned,
+        ends: st.ends,
+        checked_at: st.checked_at,
+    })
 }

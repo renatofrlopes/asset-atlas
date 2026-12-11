@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 /// A Fab store listing as the app shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreListing {
     pub uid: String,
