@@ -60,6 +60,8 @@ interface StoreGroup {
   owned: Set<string>;
   /** fab.com answered signed in (free group). */
   signedIn: boolean;
+  /** Ask again, but keep showing these rows until the answer comes. */
+  stale: boolean;
 }
 const emptyGroup = (): StoreGroup => ({
   query: "",
@@ -69,13 +71,19 @@ const emptyGroup = (): StoreGroup => ({
   error: null,
   owned: new Set(),
   signedIn: false,
+  stale: false,
 });
 const storeGroups: Record<"free" | "paid", StoreGroup> = { free: emptyGroup(), paid: emptyGroup() };
 
 /** Something changed on fab.com (a claim finished, a sign-in): ask again for the shown query. */
+/** A listing was just claimed: show it as owned at once. */
+export function markOwned(uid: string): void {
+  storeGroups.free.owned.add(uid);
+}
+
 export function storeChanged(): void {
-  storeGroups.free.query = "";
-  storeGroups.paid.query = "";
+  storeGroups.free.stale = true;
+  storeGroups.paid.stale = true;
   if (ctx && st.store) void loadStore(false);
   else if (ctx) drawResults();
 }
@@ -156,16 +164,24 @@ async function loadStore(more: boolean, only?: "free" | "paid") {
   for (const kind of only ? [only] : (["free", "paid"] as const)) {
     if (kind === "paid" && st.price === "free") continue;
     const g = storeGroups[kind];
-    if (!more && g.query === q && !g.error) continue; // already have this query
+    const refresh = !more && g.query === q && g.stale;
+    if (!more && g.query === q && !g.error && !g.stale) continue; // already have this query
     if (more && (!g.next || g.loading)) continue;
-    if (!more) Object.assign(g, { ...emptyGroup(), query: q });
-    g.loading = true;
-    drawResults();
+    if (!more && !refresh) Object.assign(g, { ...emptyGroup(), query: q });
+    g.stale = false;
+    // A refresh asks for the first page again quietly: the rows stay until it answers.
+    if (!refresh) {
+      g.loading = true;
+      drawResults();
+    }
     try {
       const page = await api.storeSearch(q, kind === "free", more ? g.next : null);
       if (seq !== storeSeq || g.query !== q) return; // the query changed meanwhile
-      g.listings.push(...page.listings.filter((l) => !g.listings.some((x) => x.uid === l.uid)));
-      g.next = page.next;
+      // A refresh only learns what is owned now: rows stay where they are, so nothing jumps.
+      if (!refresh) {
+        g.listings.push(...page.listings.filter((l) => !g.listings.some((x) => x.uid === l.uid)));
+        g.next = page.next;
+      }
       for (const u of page.owned) g.owned.add(u);
       if (kind === "free") g.signedIn = page.signedIn;
     } catch (e) {
@@ -435,5 +451,8 @@ function drawResults() {
   if (st.error) parts.push(el("p", { className: "empty", textContent: `Search failed: ${st.error}` }));
   else if (!total && !storeShown && !(st.store && (storeGroups.free.loading || (st.price === "any" && storeGroups.paid.loading))))
     parts.push(el("p", { className: "empty", textContent: "Nothing matches." }));
+  // Emptying the host for a moment drops its scroll position; put it back.
+  const top = tableHost.scrollTop;
   tableHost.replaceChildren(...parts);
+  tableHost.scrollTop = top;
 }

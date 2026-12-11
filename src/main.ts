@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
 import { chooseFreeFolder, hideFreeTab, onFreeJobEnded, renderFreeTab, setFreeAddHandler } from "./free";
-import { hideAllTab, redrawAllTab, renderAllTab, storeChanged, type AllCtx } from "./all";
+import { hideAllTab, markOwned, redrawAllTab, renderAllTab, storeChanged, type AllCtx } from "./all";
 import {
   api,
   events,
@@ -1118,6 +1118,8 @@ async function boot() {
       if (p.state === "queued") redrawAllTab();
       if (ended) {
         if (p.message) toast(p.message);
+        // A single claim's key is claim:<listing uid>.
+        if (p.state === "done" && /^Claimed 1\b/.test(p.message ?? "")) markOwned(p.key.slice("claim:".length));
         storeChanged();
         if (p.state !== "failed" && !/^Claimed 0\b/.test(p.message ?? "")) void refreshLibraryQuietly();
       }
