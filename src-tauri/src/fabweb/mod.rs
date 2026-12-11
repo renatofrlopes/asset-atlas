@@ -125,3 +125,33 @@ pub async fn same_account(app: &AppHandle) -> Result<(), String> {
 pub async fn fab_account_check(app: AppHandle) -> Result<(), String> {
     same_account(&app).await
 }
+
+/// Development aid: claims one listing the way a claim run does and returns fab.com's raw
+/// answer to the claim request (debug builds only).
+#[tauri::command]
+pub async fn fab_debug_claim(app: AppHandle, uid: String) -> Result<(u16, String), String> {
+    if !cfg!(debug_assertions) {
+        return Err("Not available.".into());
+    }
+    let page = page::shared(&app).await;
+    let r = page
+        .request("GET", &format!("/i/listings/{uid}"), None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let detail = api::classify(&r).map_err(|e| e.to_string())?;
+    let offer = api::free_offer(detail)
+        .map_err(|e| e.to_string())?
+        .ok_or("No free license now.")?;
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("offer_id", &offer)
+        .finish();
+    let r = page
+        .request(
+            "POST",
+            &format!("/i/listings/{uid}/add-to-library"),
+            Some(body),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((r.status, r.body))
+}

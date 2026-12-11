@@ -52,11 +52,15 @@ fn claim_outcome(r: &FabResponse) -> Result<Outcome, FabError> {
     if matches!(r.status, 400 | 409) && (lower.contains("already") || lower.contains("owned")) {
         return Ok(Outcome::AlreadyOwned);
     }
+    // fab.com's answer for a license it won't add by request (seen live on a 100% discount)
+    if r.status == 400 && lower.contains("not free") {
+        return Ok(Outcome::NeedsCheckout);
+    }
     api::classify(r).map(|_| Outcome::Claimed)
 }
 
 /// Claims one listing: reads its detail, picks the free license's offer, and asks for it.
-async fn claim_one(r: &dyn Requester, uid: &str, now: &str) -> Result<Outcome, FabError> {
+async fn claim_one(r: &dyn Requester, uid: &str) -> Result<Outcome, FabError> {
     let resp = r
         .request("GET", &format!("/i/listings/{uid}"), None)
         .await?;
@@ -64,7 +68,7 @@ async fn claim_one(r: &dyn Requester, uid: &str, now: &str) -> Result<Outcome, F
     if !detail_is_unreal(detail) {
         return Ok(Outcome::NotUnreal);
     }
-    let Some(offer) = api::free_offer(detail, now)? else {
+    let Some(offer) = api::free_offer(detail)? else {
         return Ok(Outcome::NeedsCheckout);
     };
     let body = url::form_urlencoded::Serializer::new(String::new())
@@ -87,7 +91,6 @@ pub async fn claim_listings(
     r: &dyn Requester,
     items: Vec<StoreListing>,
     owned: &HashSet<String>,
-    now: &str,
     pause: Duration,
     tok: &CancellationToken,
     on_item: &(dyn Fn(usize, usize) + Send + Sync),
@@ -106,7 +109,7 @@ pub async fn claim_listings(
                 tokio::time::sleep(pause).await;
             }
             asked = true;
-            match claim_one(r, &l.uid, now).await {
+            match claim_one(r, &l.uid).await {
                 Ok(o) => o,
                 Err(e) if stops(&e) => {
                     rep.stopped = Some(e);
@@ -276,14 +279,12 @@ mod tests {
             unreal: true,
         }
     }
-    const NOW: &str = "2026-12-10T12:00:00Z";
     async fn run(f: &Fake, uids: &[&str], owned: &[&str]) -> ClaimReport {
         let owned: HashSet<String> = owned.iter().map(|s| s.to_string()).collect();
         claim_listings(
             f,
             uids.iter().map(|u| item(u)).collect(),
             &owned,
-            NOW,
             Duration::ZERO,
             &CancellationToken::new(),
             &|_, _| {},
@@ -344,25 +345,22 @@ mod tests {
 
     #[tokio::test]
     async fn free_license_is_claimed_paid_only_needs_checkout() {
-        // the pick is free only during its discount; after it, it needs checkout
+        // a discounted-to-free pick goes through fab.com's checkout, not a claim request
         let f = Fake::new(vec![ok(200, LISTING_PICK)]);
-        let owned = HashSet::new();
-        let r = claim_listings(
-            &f,
-            vec![item("p")],
-            &owned,
-            "2026-12-20T00:00:00Z",
-            Duration::ZERO,
-            &CancellationToken::new(),
-            &|_, _| {},
-        )
-        .await;
+        let r = run(&f, &["p"], &[]).await;
         assert_eq!(outcomes(&r), vec![("p", &Outcome::NeedsCheckout)]);
         assert_eq!(f.calls().len(), 1, "no claim request for a paid listing");
-        let f = Fake::new(vec![ok(200, LISTING_PICK), ok(204, "")]);
-        let r = run(&f, &["p"], &[]).await;
-        assert_eq!(outcomes(&r), vec![("p", &Outcome::Claimed)]);
-        assert!(f.calls()[1].ends_with("offer_id=e0a1d9014c134583a33dc7b15775aeb4"));
+    }
+
+    #[tokio::test]
+    async fn not_free_answer_needs_checkout() {
+        // fab.com's live answer for a license it won't add by request
+        let f = Fake::new(vec![
+            ok(200, LISTING_FREE),
+            ok(400, r#"{"detail":{"offerId":["Not free."]}}"#),
+        ]);
+        let r = run(&f, &["a"], &[]).await;
+        assert_eq!(outcomes(&r), vec![("a", &Outcome::NeedsCheckout)]);
     }
 
     #[tokio::test]
@@ -438,7 +436,6 @@ mod tests {
             &f,
             vec![item("a"), item("b")],
             &owned,
-            NOW,
             Duration::ZERO,
             &tok,
             &move |done, total| {
