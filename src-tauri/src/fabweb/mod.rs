@@ -1,6 +1,7 @@
 //! Fab store access through fab.com's own website, from a hidden fab.com page.
 //! Unofficial: fab.com has no public API for this (the app says so before first use).
 pub mod api;
+pub mod claim;
 pub mod page;
 
 /// A fab.com answer as the page saw it.
