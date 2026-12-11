@@ -63,6 +63,10 @@ This app uses **unofficial Epic Games / Fab APIs** (the same ones the launcher a
 launcher's public client ID. Epic can change or block these at any time, and using them may be against
 Epic's terms. Use at your own risk.
 
+The **Fab store** search and claiming free listings use fab.com's own website from inside the app (a
+hidden fab.com page), which isn't an official API either. The app says so the first time you turn it on.
+It claims listings 2 seconds apart and stops if fab.com starts limiting requests.
+
 Fab sometimes blocks manifest requests with a Cloudflare 403. The app retries with backoff and then
 shows *"Fab refused the manifest request (403). Try again later."* Chunk downloads themselves are not
 affected.
@@ -96,6 +100,12 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 6. To put a free asset in a game project, click **Add to project** on its row and pick an Unreal, Unity or
    Godot project (projects are found from Unreal's, Unity Hub's and Godot's recent lists, or browse for
    one). Unreal asks before importing; Unity and Godot import when you switch back to the editor.
+7. To find Fab store listings, turn on **Fab store** in the All tab. It shows free and paid Unreal Engine
+   listings you don't own yet; **Free only** hides the paid ones. To claim free ones, sign in to fab.com
+   in the window the app opens (with the same Epic account), then click **Claim** on a row, or
+   **Claim all free results** for every free result of the search (up to 500). Claims run in the
+   downloads panel; **Details** lists what happened to each listing. Limited-time free picks can't be
+   claimed this way: open them on fab.com.
 
 ## Where things are stored
 
@@ -107,6 +117,7 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 | Interrupted download marker | `.fabmd-incomplete` inside the asset folder, plus `*.part` files |
 | Free-library downloads | your library folder, as `<Library>/<asset id>/<size>/` with `LICENSE.txt`; `.assetatlas.json` marks a finished size, `.assetatlas-incomplete` an unfinished one |
 | Free-library catalogs (refreshed daily) | `catalogs/` in the settings folder above |
+| fab.com sign-in (cookies of the hidden fab.com page) | `fab-web/` in the settings folder above |
 
 ## Building
 
@@ -156,6 +167,7 @@ src-tauri/src/
   normals.rs         DirectX <-> OpenGL normal-map conversion
   search.rs          combined search (All tab): matching and ranking
   sources/           free libraries: Poly Haven and ambientCG catalogs, downloads, library folder
+  fabweb/            Fab store: hidden fab.com page and its request bridge, search, claiming
 docs/superpowers/    design specs and implementation plans
 ```
 
