@@ -18,6 +18,9 @@ pub struct AppState {
     pub search_corpus: std::sync::Mutex<Option<crate::search::Corpus>>,
     /// The hidden fab.com page, created on first use.
     pub fab: tokio::sync::Mutex<Option<std::sync::Arc<crate::fabweb::page::FabPage>>>,
+    /// The last claim runs' reports, by queue key.
+    pub claim_reports:
+        std::sync::Mutex<std::collections::HashMap<String, crate::fabweb::claim::ReportView>>,
 }
 
 impl AppState {
@@ -42,6 +45,7 @@ impl AppState {
             asset_locks: Default::default(),
             search_corpus: std::sync::Mutex::new(None),
             fab: tokio::sync::Mutex::new(None),
+            claim_reports: Default::default(),
         }
     }
 }

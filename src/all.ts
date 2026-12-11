@@ -1,7 +1,7 @@
 // The All tab: one search across the Fab library and the free libraries. Matching and ranking happen in
 // Rust (search_all); this draws the hits with each source's own row.
 import { api, type Hit, type LibraryItem, type LibraryKey, type StoreListing } from "./api";
-import { ensureAccepted, storeRow } from "./fabstore";
+import { confirmClaimAll, ensureAccepted, storeRow } from "./fabstore";
 import {
   ensureFreeLoaded,
   freeCount,
@@ -21,6 +21,8 @@ export interface AllCtx {
   clearFabRows(): void;
   signedIn(): boolean;
   toast(m: string): void;
+  /** A claim run with this queue key is queued or running. */
+  jobActive(key: string): boolean;
 }
 
 type Source = "fab" | LibraryKey;
@@ -54,11 +56,29 @@ interface StoreGroup {
   next: string | null;
   loading: boolean;
   error: string | null;
+  /** Listings the fab.com account owns (free group). */
+  owned: Set<string>;
+  /** fab.com answered signed in (free group). */
+  signedIn: boolean;
 }
-const storeGroups: Record<"free" | "paid", StoreGroup> = {
-  free: { query: "", listings: [], next: null, loading: false, error: null },
-  paid: { query: "", listings: [], next: null, loading: false, error: null },
-};
+const emptyGroup = (): StoreGroup => ({
+  query: "",
+  listings: [],
+  next: null,
+  loading: false,
+  error: null,
+  owned: new Set(),
+  signedIn: false,
+});
+const storeGroups: Record<"free" | "paid", StoreGroup> = { free: emptyGroup(), paid: emptyGroup() };
+
+/** Something changed on fab.com (a claim finished, a sign-in): ask again for the shown query. */
+export function storeChanged(): void {
+  storeGroups.free.query = "";
+  storeGroups.paid.query = "";
+  if (ctx && st.store) void loadStore(false);
+  else if (ctx) drawResults();
+}
 let storeSeq = 0;
 let storeTimer: number | undefined;
 let ctx: AllCtx | null = null;
@@ -138,7 +158,7 @@ async function loadStore(more: boolean, only?: "free" | "paid") {
     const g = storeGroups[kind];
     if (!more && g.query === q && !g.error) continue; // already have this query
     if (more && (!g.next || g.loading)) continue;
-    if (!more) Object.assign(g, { query: q, listings: [], next: null, error: null });
+    if (!more) Object.assign(g, { ...emptyGroup(), query: q });
     g.loading = true;
     drawResults();
     try {
@@ -146,6 +166,8 @@ async function loadStore(more: boolean, only?: "free" | "paid") {
       if (seq !== storeSeq || g.query !== q) return; // the query changed meanwhile
       g.listings.push(...page.listings.filter((l) => !g.listings.some((x) => x.uid === l.uid)));
       g.next = page.next;
+      for (const u of page.owned) g.owned.add(u);
+      if (kind === "free") g.signedIn = page.signedIn;
     } catch (e) {
       if (seq !== storeSeq) return;
       g.error = String(e);
@@ -225,6 +247,38 @@ function draw(host: HTMLElement) {
   host.replaceChildren(el("div", { className: "toolbar wrap" }, search, ...chips, storeChip, haveSel, priceSel, countLabel), tableHost);
   drawResults();
   search.focus();
+}
+
+/** Under the free store group: "Claim all" when signed in to fab.com, else how to sign in. */
+function claimBar(g: StoreGroup): HTMLElement {
+  if (!g.signedIn)
+    return el(
+      "p",
+      { className: "muted group-note" },
+      "Sign in to fab.com to claim these. ",
+      el("button", { textContent: "Sign in to fab.com", onclick: () => void api.fabShow() }),
+      " ",
+      el("button", { textContent: "I've signed in", onclick: () => storeChanged() }),
+    );
+  const q = g.query;
+  const running = ctx?.jobActive(`claim:query:${q.toLowerCase()}`) ?? false;
+  return el(
+    "p",
+    { className: "group-note" },
+    el("button", {
+      textContent: running ? "Claiming all…" : "Claim all free results",
+      disabled: running,
+      title: "Add every free result of this search you don't own to your Fab library",
+      onclick: async () => {
+        if (!(await confirmClaimAll(q))) return;
+        try {
+          if (!(await api.startClaim(null, q))) ctx?.toast("Already claiming these.");
+        } catch (e) {
+          ctx?.toast(`Could not claim: ${e}`);
+        }
+      },
+    }),
+  );
 }
 
 function fabHave(i: LibraryItem): boolean {
@@ -356,8 +410,17 @@ function drawResults() {
           el("th", { textContent: "Price" }),
           el("th", {}),
         );
-        parts.push(el("table", {}, el("thead", {}, head), el("tbody", {}, ...g.listings.map(storeRow))));
+        const c = ctx;
+        const rows = g.listings.map((l) =>
+          storeRow(
+            l,
+            { owned: g.owned.has(l.uid), signedIn: g.signedIn, claiming: c.jobActive(`claim:${l.uid}`) },
+            c.toast,
+          ),
+        );
+        parts.push(el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows)));
       }
+      if (kind === "free" && g.listings.length && !g.loading) parts.push(claimBar(g));
       if (g.error) parts.push(el("p", { className: "muted group-note", textContent: `Fab store: ${g.error}` }));
       else if (g.loading) parts.push(el("p", { className: "muted group-note", textContent: "Searching the Fab store…" }));
       else if (g.next)

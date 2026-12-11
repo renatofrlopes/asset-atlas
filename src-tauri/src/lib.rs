@@ -74,6 +74,8 @@ pub fn run() {
             fabweb::set_fab_store,
             fabweb::fab_account_check,
             fabweb::fab_debug_claim,
+            fabweb::start_claim,
+            fabweb::claim_report,
             sources::commands::get_catalog,
             sources::commands::get_free_states,
             sources::commands::get_free_library,
