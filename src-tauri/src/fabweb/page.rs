@@ -293,20 +293,31 @@ fn request_script(id: u64, method: &str, path: &str, body: Option<&str>) -> Stri
     )
 }
 
-/// The app's fab.com page, created on first use. Debug builds may point it at a separate browser
-/// profile with `ASSETATLAS_FAB_PROFILE` (used to try things signed out).
+/// The app's fab.com page, created on first use. It keeps its own browser storage (`fab-web` in
+/// the app's data folder), apart from the Epic login window's, so the fab.com sign-in is the
+/// user's own step. Debug builds may point it elsewhere with `ASSETATLAS_FAB_PROFILE`.
 pub async fn shared(app: &AppHandle) -> Arc<FabPage> {
     let state = app.state::<crate::state::AppState>();
     let mut slot = state.fab.lock().await;
     slot.get_or_insert_with(|| {
-        let profile = if cfg!(debug_assertions) {
+        let custom = if cfg!(debug_assertions) {
             std::env::var_os("ASSETATLAS_FAB_PROFILE").map(std::path::PathBuf::from)
         } else {
             None
         };
-        FabPage::new(app.clone(), profile)
+        let profile = custom.unwrap_or_else(|| state.data_dir.join("fab-web"));
+        FabPage::new(app.clone(), Some(profile))
     })
     .clone()
+}
+
+/// Shows the fab.com page so the user can sign in (or answer a human check) there.
+#[tauri::command]
+pub async fn fab_show(app: AppHandle) -> Result<(), String> {
+    shared(&app)
+        .await
+        .show("fab.com — sign in, then close this window")
+        .map_err(|e| e.to_string())
 }
 
 /// Development aid: a GET through the fab.com page (debug builds only).

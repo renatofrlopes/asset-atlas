@@ -167,6 +167,29 @@ pub fn search_path(query: &str, free: bool, cursor: Option<&str>) -> String {
     format!("/i/listings/search?{}", q.finish())
 }
 
+/// The Epic account id fab.com is signed in to (`epicId` in `/i/users/me`).
+pub fn parse_epic_id(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v.get("epicId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The listings owned, from `/i/users/me/listings-states` (`acquired: true`).
+pub fn parse_states(json: &str) -> Result<HashSet<String>, FabError> {
+    let v: Value = serde_json::from_str(json)
+        .map_err(|e| FabError::Other(format!("Unexpected answer: {e}")))?;
+    let list = v
+        .as_array()
+        .ok_or_else(|| FabError::Other("Unexpected answer: no listing states".into()))?;
+    Ok(list
+        .iter()
+        .filter(|x| x["acquired"].as_bool() == Some(true))
+        .filter_map(|x| x["uid"].as_str().map(str::to_string))
+        .collect())
+}
+
 /// The limited-time free picks on fab.com's home page (`isLimitedFreeContent` blocks).
 pub fn parse_picks(json: &str) -> Result<Vec<StoreListing>, FabError> {
     let v: Value = serde_json::from_str(json)
@@ -307,6 +330,27 @@ mod tests {
         );
         assert_eq!(listing_uid_from_url("https://example.com/listings/x"), None);
         assert_eq!(listing_uid_from_url(""), None);
+    }
+
+    #[test]
+    fn epic_id_from_me() {
+        assert_eq!(
+            parse_epic_id(r#"{"uid":"u","epicId":"abc123","displayName":"x"}"#),
+            Some("abc123".into())
+        );
+        assert_eq!(parse_epic_id(r#"{"epicId":""}"#), None);
+        assert_eq!(parse_epic_id("<html>"), None);
+    }
+
+    #[test]
+    fn owned_from_listing_states() {
+        let owned = parse_states(
+            r#"[{"uid":"a","acquired":true,"entitlementId":"e","wishlisted":false},
+                {"uid":"b","acquired":false,"entitlementId":null,"wishlisted":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(owned, HashSet::from(["a".to_string()]));
+        assert!(parse_states("{}").is_err());
     }
 
     #[test]
