@@ -104,8 +104,10 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
    listings you don't own yet; **Free only** hides the paid ones. To claim free ones, sign in to fab.com
    in the window the app opens (with the same Epic account), then click **Claim** on a row, or
    **Claim all free results** for every free result of the search (up to 500). Claims run in the
-   downloads panel; **Details** lists what happened to each listing. Limited-time free picks can't be
-   claimed this way: open them on fab.com.
+   downloads panel; **Details** lists what happened to each listing.
+8. **Free this period** (Fab tab) lists Fab's limited-time free listings, when they end and whether you
+   have them. A badge counts the ones you don't have yet; the app checks at start and every 6 hours.
+   Fab doesn't let apps claim these, so **Open on fab.com** and claim them there.
 
 ## Where things are stored
 
@@ -118,6 +120,7 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 | Free-library downloads | your library folder, as `<Library>/<asset id>/<size>/` with `LICENSE.txt`; `.assetatlas.json` marks a finished size, `.assetatlas-incomplete` an unfinished one |
 | Free-library catalogs (refreshed daily) | `catalogs/` in the settings folder above |
 | fab.com sign-in (cookies of the hidden fab.com page) | `fab-web/` in the settings folder above |
+| Last free-picks check | `fab-picks.json` in the settings folder above |
 
 ## Building
 

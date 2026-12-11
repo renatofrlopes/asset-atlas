@@ -125,6 +125,15 @@ export interface ClaimReport {
   stopped: string | null;
 }
 
+export interface PicksView {
+  picks: StoreListing[];
+  /** Picks the fab.com account owns; null when fab.com is signed out. */
+  owned: string[] | null;
+  /** When the free period ends (UTC, ISO). */
+  ends: string | null;
+  checkedAt: number | null;
+}
+
 export interface FreeAddCheck {
   size: string;
   needsDownload: boolean;
@@ -241,6 +250,10 @@ export const api = {
   claimReport: (key: string) => invoke<ClaimReport | null>("claim_report", { key }),
   /** Shows the fab.com window, to sign in. */
   fabShow: () => invoke<void>("fab_show"),
+  /** Free picks badge count; checks fab.com at most every 6 hours. */
+  picksBadge: () => invoke<number>("picks_badge"),
+  /** The current free picks for the dialog (marks them seen). */
+  freePicks: (refresh: boolean) => invoke<PicksView>("free_picks", { refresh }),
   setFabStore: (accepted: boolean) => invoke<void>("set_fab_store", { accepted }),
   checkFreeAdd: (lib: LibraryKey, id: string, projectPath: string) =>
     invoke<FreeAddCheck>("check_free_add", { lib, id, projectPath }),

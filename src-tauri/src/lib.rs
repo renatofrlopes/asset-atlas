@@ -76,6 +76,8 @@ pub fn run() {
             fabweb::fab_debug_claim,
             fabweb::start_claim,
             fabweb::claim_report,
+            fabweb::picks_badge,
+            fabweb::free_picks,
             sources::commands::get_catalog,
             sources::commands::get_free_states,
             sources::commands::get_free_library,

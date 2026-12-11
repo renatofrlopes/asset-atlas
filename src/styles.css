@@ -181,3 +181,6 @@ td.title a:hover { color: var(--accent-hi); text-decoration: underline; }
 .nowrap { white-space: nowrap; }
 .report-list { max-height: 50vh; overflow: auto; margin: 8px 0; }
 .report-list td { padding: 4px 8px; }
+.badge { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 18px; text-align: center; }
+tr.dim { opacity: 0.5; }
+dialog.picks { width: min(760px, 92vw); }
