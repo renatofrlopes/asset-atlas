@@ -270,7 +270,8 @@ fn request_script(id: u64, method: &str, path: &str, body: Option<&str>) -> Stri
     if (method !== "GET") {{
       const m = document.cookie.match(/(?:^|; )fab_csrftoken=([^;]+)/);
       if (m) h["X-CsrfToken"] = decodeURIComponent(m[1]);
-      if (body !== undefined) h["Content-Type"] = "application/json";
+      if (body !== undefined)
+        h["Content-Type"] = body.startsWith("{{") ? "application/json" : "application/x-www-form-urlencoded";
     }}
     const r = await fetch(path, {{ method, body, headers: h, credentials: "include" }});
     status = r.status;
