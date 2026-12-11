@@ -40,10 +40,16 @@ and scrubbed: English text, USD.
 
 - Cached `library.json` entries hold `url = https://www.fab.com/listings/<uid>` (232 of 234 entries), so ownership against the local library can match by listing uid.
 
-## Not verified yet (needs the owner's fab.com sign-in)
+## Verified signed in (2026-12-11, owner present, 2 claim requests)
 
-- **The add-to-library request:** `POST /i/listings/{uid}/add-to-library`, the CSRF header from the `fab_csrftoken` cookie, and whether it needs `offer_id` (community scripts send the free license's `offerId` as form data). Plus its success code and the shapes for "already owned" and "needs checkout".
-- **`/i/users/me/listings-states` signed in:** the response shape and the owned flag.
-- **The account id in `/i/users/context`** (or another endpoint) when signed in, for the same-account check.
-- **A Cloudflare challenge page:** none appeared in about 10 requests.
-- **Sign-in through the hidden page:** whether fab.com's login works in the app's webview, and whether the default profile (shared with the Epic login window) signs fab.com in automatically.
+- **The account:** `GET /i/users/me` holds `epicId`, the Epic account id, used for the same-account check. `/i/users/context` has no account fields even when signed in.
+- **Ownership:** `GET /i/users/me/listings-states?listing_ids=A&listing_ids=B` → `[{uid, acquired, entitlementId, wishlisted}]`. Owned means `acquired: true`.
+- **Claiming:** `POST /i/listings/{uid}/add-to-library` with a form body `offer_id=<offerId of the license priced 0>`, plus the `X-CsrfToken` header from the `fab_csrftoken` cookie.
+  - **Success:** `204` with an empty body; the listing is then `acquired: true`.
+  - **A license free only through a 100% discount** (a limited-time pick): `400 {"detail":{"offerId":["Not free."]}}`. Picks go through fab.com's own checkout, so the app opens them on fab.com and doesn't claim them.
+- **Sign-in:** works in the app's fab.com window, which has its own browser storage (`fab-web` in the app's data folder) and stays signed in across restarts.
+
+## Not verified yet
+
+- **The answer for claiming a listing that's already owned.** Claim runs skip owned listings beforehand, using the listing states.
+- **A Cloudflare challenge page:** none appeared in about 25 requests.

@@ -31,10 +31,8 @@ fn listing(v: &Value) -> Option<StoreListing> {
     let uid = v.get("uid")?.as_str()?.to_string();
     let start = v.get("startingPrice");
     let price = start.and_then(|p| p.get("price")).and_then(Value::as_f64);
-    let discounted = start
-        .and_then(|p| p.get("discountedPrice"))
-        .and_then(Value::as_f64);
-    let free = price == Some(0.0) || discounted == Some(0.0);
+    // claimable for free (a 100% discount is not: that goes through fab.com's checkout)
+    let free = price == Some(0.0);
     let images = v
         .pointer("/thumbnails/0/images")
         .and_then(Value::as_array)
@@ -95,16 +93,14 @@ fn licenses(json: &str) -> Result<Vec<Value>, FabError> {
         .unwrap_or_default())
 }
 
-/// The offer to claim from a listing's detail: the first license free at `now` (ISO-8601 UTC,
-/// `YYYY-MM-DDTHH:MM:SSZ`), either priced 0 or discounted to 0 within its discount dates.
-pub fn free_offer(listing_json: &str, now: &str) -> Result<Option<String>, FabError> {
+/// The offer to claim from a listing's detail: the first license priced 0. A license that is
+/// free only through a 100% discount (a limited-time pick) is not claimable: fab.com answers
+/// "Not free." and wants its own checkout.
+pub fn free_offer(listing_json: &str) -> Result<Option<String>, FabError> {
     Ok(licenses(listing_json)?.iter().find_map(|l| {
-        let t = &l["priceTier"];
-        let is_free = t["price"].as_f64() == Some(0.0)
-            || (t["discountedPrice"].as_f64() == Some(0.0)
-                && t["discountStartDate"].as_str().is_none_or(|d| d <= now)
-                && t["discountEndDate"].as_str().is_none_or(|d| now <= d));
-        is_free.then(|| s(&l["offerId"])).filter(|o| !o.is_empty())
+        (l["priceTier"]["price"].as_f64() == Some(0.0))
+            .then(|| s(&l["offerId"]))
+            .filter(|o| !o.is_empty())
     }))
 }
 
@@ -258,23 +254,12 @@ mod tests {
 
     #[test]
     fn free_offer_from_listing_detail() {
-        let now = "2026-12-10T12:00:00Z";
         // free personal license: its offer is claimed
-        let o = free_offer(LISTING_FREE, now).unwrap();
+        let o = free_offer(LISTING_FREE).unwrap();
         assert_eq!(o.as_deref(), Some("9edeec3a3c88435fb61d87e8757ee742"));
-        // a limited-time pick: free by a 100% discount while it lasts
-        assert_eq!(
-            free_offer(LISTING_PICK, now).unwrap().as_deref(),
-            Some("e0a1d9014c134583a33dc7b15775aeb4")
-        );
-        assert_eq!(
-            free_offer(LISTING_PICK, "2026-12-16T00:00:00Z").unwrap(),
-            None
-        );
-        assert_eq!(
-            free_offer(LISTING_PICK, "2026-11-30T00:00:00Z").unwrap(),
-            None
-        );
+        // a limited-time pick is free only by a 100% discount: fab.com won't add it to a
+        // library by request ("Not free."), so it has no claimable offer
+        assert_eq!(free_offer(LISTING_PICK).unwrap(), None);
     }
 
     #[test]
