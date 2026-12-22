@@ -377,10 +377,25 @@ pub async fn start_free_add(
     project_path: String,
     policy: ConflictPolicy,
 ) -> Result<bool, String> {
-    let p = prepare(&app.state::<AppState>(), &lib, &id, &project_path)?;
-    let key = format!("freecopy:{}:{}:{}", p.lib.key(), p.item.id, p.project.dir);
+    queue_free_add(&app, &lib, &id, &project_path, policy)
+}
+
+/// The queue key of adding a free asset to a project.
+pub fn add_key(lib: LibraryId, id: &str, project: &UeProject) -> String {
+    format!("freecopy:{}:{id}:{}", lib.key(), project.dir)
+}
+
+/// See [`start_free_add`].
+pub fn queue_free_add(
+    app: &AppHandle,
+    lib: &str,
+    id: &str,
+    project_path: &str,
+    policy: ConflictPolicy,
+) -> Result<bool, String> {
+    let p = prepare(&app.state::<AppState>(), lib, id, project_path)?;
     let info = JobInfo {
-        key,
+        key: add_key(p.lib, &p.item.id, &p.project),
         kind: "freeCopy",
         target: Some(p.project.name.clone()),
         asset_id: p.item.id.clone(),
@@ -388,7 +403,7 @@ pub async fn start_free_add(
         engine_version: p.have.clone().unwrap_or_else(|| p.resolved.clone()),
     };
     let (h, i) = (app.clone(), info.clone());
-    Ok(enqueue_job(&app, &info, move |tok| {
+    Ok(enqueue_job(app, &info, move |tok| {
         run_free_add(h, p, policy, i, tok)
     }))
 }
@@ -458,7 +473,11 @@ async fn free_add(
     emit(app, info, "copying", 0, plan.total_bytes, 0, None);
     let on_bytes = |n: u64| tracker.add(app, info, "copying", Advance::Transferred(n));
     let (_, unconverted) = copy_actions(&src, &dst, &plan, policy, tok, &on_bytes).await?;
-    Ok(done_message(&p.project.name, engine, unconverted))
+    let mut msg = done_message(&p.project.name, engine, unconverted);
+    if policy == ConflictPolicy::Skip && !plan.conflicts.is_empty() {
+        msg += &format!(" Kept {} differing file(s).", plan.conflicts.len());
+    }
+    Ok(msg)
 }
 
 #[cfg(test)]

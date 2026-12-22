@@ -21,11 +21,30 @@ impl SessionStore for NoSession {
 
 struct TestHost {
     state: AppState,
+    queued: std::sync::Mutex<Vec<plan::Work>>,
+    said: std::sync::Mutex<Vec<String>>,
     dir: tempfile::TempDir,
 }
 impl Host for TestHost {
     fn app_state(&self) -> &AppState {
         &self.state
+    }
+    /// Shows the job as queued, like the real queue, but never runs it.
+    fn enqueue(&self, work: plan::Work) -> Result<bool, String> {
+        let key = work.key();
+        if self.state.jobs.get(&key).is_some_and(|j| !j.finished()) {
+            return Ok(false);
+        }
+        self.state.jobs.record(job(&key, "queued"));
+        self.queued.lock().unwrap().push(work);
+        Ok(true)
+    }
+    fn tell(&self, news: News) {
+        self.said.lock().unwrap().push(match news {
+            News::Did(t) => t,
+            News::Approvals => "approvals".into(),
+            News::Library => "library".into(),
+        });
     }
 }
 
@@ -113,6 +132,8 @@ fn host() -> TestHost {
     catalog::save(&data, LibraryId::PolyHaven, &cat).unwrap();
     TestHost {
         state: AppState::with(data, Box::new(NoSession)),
+        queued: Default::default(),
+        said: Default::default(),
         dir,
     }
 }
@@ -237,7 +258,7 @@ async fn files_of_a_downloaded_pack_come_from_disk() {
     )
     .await
     .unwrap();
-    assert_eq!((r.engine_version.as_str(), r.total), ("5.6", 3));
+    assert_eq!((r.engine_version.as_deref(), r.total), (Some("5.6"), 3));
     let paths: Vec<_> = r.files.iter().map(|f| f.game_path.as_deref()).collect();
     assert_eq!(
         paths,
@@ -301,25 +322,31 @@ fn asset_ref(source: Source, id: &str, version: Option<&str>) -> AssetRef {
 async fn preview_reports_each_asset() {
     let h = host();
     let path = &shown_path(&h, "proj/Game.uproject");
-    let project = look::listed_project(&h.state, path).unwrap();
-    let args = PreviewArgs {
-        project_path: path.into(),
-        assets: vec![
-            asset_ref(Source::Fab, "cars", None),
-            asset_ref(Source::Fab, "cars", Some("5.7")),
-            asset_ref(Source::Fab, "stop", None),
-            asset_ref(Source::Polyhaven, "brick_wall", None),
-            asset_ref(Source::Fab, "nope", None),
-        ],
-    };
-    let r = look::preview(&h.state, project, &args).await.unwrap();
+    let project = plan::listed_project(&h.state, path).unwrap();
+    let assets = [
+        asset_ref(Source::Fab, "cars", None),
+        asset_ref(Source::Fab, "cars", Some("5.7")),
+        asset_ref(Source::Fab, "stop", None),
+        asset_ref(Source::Polyhaven, "brick_wall", None),
+        asset_ref(Source::Fab, "nope", None),
+    ];
+    let r = plan::preview(&h.state, project, &assets).await.unwrap();
     let a = &r.assets;
     // SM_Bus differs in the project, and would be kept.
-    assert_eq!((a[0].needs_download, a[0].differing_files_kept), (false, 1));
+    assert_eq!(
+        (a[0].needs_download, a[0].differing_files_kept),
+        (false, Some(1))
+    );
     assert_eq!(a[0].engine_version.as_deref(), Some("5.6"));
-    assert!(a[1].warnings.iter().any(|w| w.contains("instead of 5.7")));
+    // A newer build can't load in the project.
+    assert!(a[1].error.as_ref().unwrap().contains("newer version"));
     // Not signed in: the size stays unknown, and the result says so.
-    assert!(a[2].needs_download && a[2].download_bytes.is_none() && r.size_incomplete);
+    assert!(
+        a[2].needs_download
+            && a[2].download_bytes.is_none()
+            && r.size_incomplete
+            && r.needs_approval
+    );
     assert_eq!(
         (a[3].size.as_deref(), a[3].needs_download),
         (Some("2K"), false)
@@ -336,19 +363,25 @@ fn only_listed_projects_are_accepted() {
     // A real project, but not one in the app's list.
     let other = shown_path(&h, "other/Other.uproject");
     assert!(crate::add::project_for(&other).is_ok());
-    let e = look::listed_project(&h.state, &other).unwrap_err();
+    let e = plan::listed_project(&h.state, &other).unwrap_err();
     assert!(e.contains("list_projects"), "{e}");
 }
 
 #[test]
-fn default_build_prefers_the_project_version_then_older() {
+fn default_build_fits_the_project() {
     let h = host();
-    let cars = look::fab_item(&h.state, "cars").unwrap();
-    let pick = |v| look::default_build(&cars, v).unwrap();
-    assert_eq!(pick(Some("5.6")), "5.6");
-    assert_eq!(pick(Some("5.10")), "5.7");
-    assert_eq!(pick(Some("5.3")), "5.6");
-    assert_eq!(pick(None), "5.7");
+    let mut cars = look::fab_item(&h.state, "cars").unwrap();
+    let pick = |c: &crate::library::LibraryItem, v| plan::default_build(c, v).unwrap();
+    // 5.6 is downloaded: used wherever it loads.
+    assert_eq!(pick(&cars, Some("5.10")), "5.6");
+    assert_eq!(pick(&cars, None), "5.6");
+    cars.downloaded = vec!["5.7".into()];
+    assert_eq!(pick(&cars, Some("5.6")), "5.6", "5.7 can't load in 5.6");
+    cars.downloaded.clear();
+    assert_eq!(pick(&cars, Some("5.6")), "5.6");
+    assert_eq!(pick(&cars, Some("5.10")), "5.7");
+    assert_eq!(pick(&cars, Some("5.3")), "5.6");
+    assert_eq!(pick(&cars, None), "5.7");
 }
 
 #[test]
@@ -397,26 +430,272 @@ fn job(key: &str, state: &str) -> JobSnapshot {
 
 #[tokio::test(start_paused = true)]
 async fn waiting_for_jobs_ends_when_one_does() {
-    let b = crate::jobs::JobBoard::default();
+    let h = host();
+    let b = &h.state.jobs;
+    let wait = async |keys: &[String]| look::jobs(&h.state, keys, Duration::from_secs(30)).await;
     b.record(job("a", "downloading"));
     b.record(job("b", "done"));
     let start = tokio::time::Instant::now();
-    let r = look::jobs(&b, &["b".into(), "x".into()], Duration::from_secs(30)).await;
+    let r = wait(&["b".into(), "x".into()]).await;
     assert_eq!((r.jobs.len(), r.unknown), (1, vec!["x".to_string()]));
     assert_eq!(start.elapsed(), Duration::ZERO, "nothing to wait for");
     let end = async {
         tokio::time::sleep(Duration::from_secs(5)).await;
         b.record(job("a", "failed"));
     };
-    let (r, _) = tokio::join!(look::jobs(&b, &[], Duration::from_secs(30)), end);
-    assert!(r.jobs.iter().any(|j| j.key == "a" && j.state == "failed"));
+    let (r, _) = tokio::join!(wait(&[]), end);
+    assert!(
+        r.jobs
+            .iter()
+            .any(|j| j.job.key == "a" && j.job.state == "failed")
+    );
     assert!(start.elapsed() < Duration::from_secs(6));
     b.record(job("a", "queued"));
-    look::jobs(&b, &[], Duration::from_secs(30)).await;
+    wait(&[]).await;
     assert!(
         start.elapsed() >= Duration::from_secs(35),
         "gives up in time"
     );
+}
+
+// ───────────── changes ─────────────
+
+const GB: u64 = 1024 * 1024 * 1024;
+
+/// A host where agents may change things, and Bus Stop downloads `size` bytes.
+fn open_host(size: u64) -> TestHost {
+    let h = host();
+    h.state.config.lock().unwrap().agents_change = true;
+    let sizes = json!({"stop-5.4": {"install": size, "download": size}});
+    crate::config::write_json(&h.state.data_dir, "sizes.json", &sizes).unwrap();
+    h
+}
+
+fn game(h: &TestHost) -> crate::projects::UeProject {
+    plan::listed_project(&h.state, &shown_path(h, "proj/Game.uproject")).unwrap()
+}
+
+fn queued(h: &TestHost) -> Vec<String> {
+    h.queued.lock().unwrap().iter().map(|w| w.key()).collect()
+}
+
+#[tokio::test]
+async fn nothing_changes_without_permission() {
+    let h = open_host(1);
+    h.state.config.lock().unwrap().agents_change = false;
+    let stop = [asset_ref(Source::Fab, "stop", None)];
+    let e = change::start(&h, Some(game(&h)), &stop).await.unwrap_err();
+    assert!(e.contains("hasn't allowed"), "{e}");
+    assert!(change::repair(&h, "cars", None).is_err());
+    assert!(change::cancel(&h.state, "x").is_err());
+    let h = Arc::new(h);
+    let check = change::verify(h.clone(), "cars", None, Duration::ZERO).await;
+    assert!(check.unwrap_err().contains("hasn't allowed"));
+    assert!(queued(&h).is_empty());
+}
+
+#[tokio::test]
+async fn adding_queues_jobs_the_agent_can_follow_and_cancel() {
+    let h = open_host(5 * GB);
+    let p = game(&h);
+    let want = [
+        asset_ref(Source::Fab, "stop", None),
+        asset_ref(Source::Polyhaven, "brick_wall", None),
+    ];
+    let r = change::start(&h, Some(p.clone()), &want).await.unwrap();
+    assert_eq!((r.total_download_bytes, r.approval_id), (5 * GB, None));
+    let key = format!("copy:stop:{}", p.path);
+    assert_eq!(r.assets[0].job_key.as_ref(), Some(&key));
+    assert_eq!(r.assets[1].outcome, Some(change::Outcome::Queued));
+    assert_eq!(queued(&h).len(), 2);
+    assert_eq!(
+        *h.said.lock().unwrap(),
+        ["An AI agent is adding Bus Stop and 1 more to Game."]
+    );
+    let again = change::start(&h, Some(p), &want[..1]).await.unwrap();
+    assert_eq!(
+        again.assets[0].outcome,
+        Some(change::Outcome::AlreadyQueued)
+    );
+
+    // The user's own job, and one the user started again after the agent's ended.
+    h.state.jobs.record(job("mine", "downloading"));
+    let e = change::cancel(&h.state, "mine").unwrap_err();
+    assert!(e.contains("only they"), "{e}");
+    change::cancel(&h.state, &key).unwrap();
+    h.state.jobs.record(job(&key, "cancelled"));
+    assert!(
+        change::cancel(&h.state, &key)
+            .unwrap_err()
+            .contains("ended")
+    );
+    h.state.jobs.record(job(&key, "queued"));
+    assert!(
+        change::cancel(&h.state, &key)
+            .unwrap_err()
+            .contains("only they")
+    );
+}
+
+#[tokio::test]
+async fn one_bad_asset_stops_the_whole_call() {
+    let h = open_host(1);
+    let want = [
+        asset_ref(Source::Fab, "stop", None),
+        asset_ref(Source::Fab, "nope", None),
+    ];
+    let r = change::start(&h, None, &want).await.unwrap();
+    assert!(r.refused() && queued(&h).is_empty());
+}
+
+#[tokio::test]
+async fn downloads_skip_what_is_here() {
+    let h = open_host(1);
+    let want = [
+        asset_ref(Source::Fab, "cars", Some("5.6")),
+        asset_ref(Source::Polyhaven, "brick_wall", None),
+        asset_ref(Source::Fab, "stop", None),
+    ];
+    let r = change::start(&h, None, &want).await.unwrap();
+    let outcomes: Vec<_> = r.assets.iter().map(|a| a.outcome.unwrap()).collect();
+    use change::Outcome::*;
+    assert_eq!(outcomes, [AlreadyDownloaded, AlreadyDownloaded, Queued]);
+    assert_eq!(queued(&h), ["stop"]);
+}
+
+#[test]
+fn over_ten_gigabytes_or_unknown_asks() {
+    let total = |sizes: &[Option<u64>]| {
+        let v: Vec<plan::Preview> = sizes
+            .iter()
+            .map(|n| plan::Preview {
+                download_bytes: *n,
+                ..Default::default()
+            })
+            .collect();
+        plan::Total::of(&v).needs_approval()
+    };
+    assert!(!total(&[Some(10 * GB)]));
+    assert!(total(&[Some(10 * GB + 1)]));
+    assert!(total(&[Some(6 * GB), Some(6 * GB)]), "counted together");
+    assert!(total(&[Some(1), None]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn large_downloads_wait_for_the_user() {
+    let h = open_host(11 * GB);
+    let stop = [asset_ref(Source::Fab, "stop", None)];
+    let ask = async || {
+        change::start(&h, None, &stop)
+            .await
+            .unwrap()
+            .approval_id
+            .unwrap()
+    };
+    let id = ask().await;
+    assert!(queued(&h).is_empty());
+    assert_eq!(ask().await, id, "asking again doesn't ask the user twice");
+    let shown = h.state.agents.work.waiting();
+    assert_eq!(
+        (shown.len(), shown[0].assets[0].title.as_str()),
+        (1, "Bus Stop")
+    );
+
+    // The waiting agent hears the answer.
+    let answer = async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        change::answer(&h, &id, true).unwrap();
+    };
+    let keys = [id.clone()];
+    let (r, _) = tokio::join!(look::jobs(&h.state, &keys, Duration::from_secs(40)), answer);
+    assert_eq!(r.approvals[0].state, change::Answer::Approved);
+    assert_eq!(r.approvals[0].job_keys, ["stop"]);
+    assert_eq!(queued(&h), ["stop"]);
+    assert!(change::answer(&h, &id, true).is_err(), "answered once");
+    assert!(h.state.agents.work.started(&h.state.jobs, "stop"));
+}
+
+#[tokio::test]
+async fn declining_or_switching_off_starts_nothing() {
+    let h = open_host(11 * GB);
+    let stop = [asset_ref(Source::Fab, "stop", None)];
+    let ask = async || {
+        change::start(&h, None, &stop)
+            .await
+            .unwrap()
+            .approval_id
+            .unwrap()
+    };
+    let id = ask().await;
+    change::answer(&h, &id, false).unwrap();
+    let second = ask().await;
+    assert_ne!(second, id);
+    h.state.config.lock().unwrap().agents_change = false;
+    assert!(change::answer(&h, &second, true).is_err());
+    change::drop_waiting(&h);
+    let states: Vec<_> = h
+        .state
+        .agents
+        .work
+        .requests()
+        .iter()
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(states, [change::Answer::Declined; 2]);
+    assert!(queued(&h).is_empty());
+}
+
+#[tokio::test]
+async fn free_files_are_listed_from_disk_and_project() {
+    let h = open_host(1);
+    let args = |project_path| FilesArgs {
+        id: "brick_wall".into(),
+        source: Some(Source::Polyhaven),
+        project_path,
+        ..Default::default()
+    };
+    let r = look::files(&h.state, &args(None)).await.unwrap();
+    let names: Vec<_> = r.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(names, ["LICENSE.txt", "diff.png"]);
+    let p = game(&h);
+    let e = look::files(&h.state, &args(Some(p.path.clone())))
+        .await
+        .unwrap_err();
+    assert!(e.contains("isn't in"), "{e}");
+    let dest = crate::freecopy::dest_dir(&p, LibraryId::PolyHaven, "brick_wall");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("diff.png"), "x").unwrap();
+    let r = look::files(&h.state, &args(Some(p.path))).await.unwrap();
+    assert_eq!((r.total, r.folder), (1, Some(dest.display().to_string())));
+}
+
+#[tokio::test]
+async fn checks_and_repairs_need_a_download_and_a_check() {
+    let h = Arc::new(open_host(1));
+    let check = async |id: &str| {
+        change::verify(h.clone(), id, None, Duration::from_secs(5))
+            .await
+            .unwrap_err()
+    };
+    assert!(check("stop").await.contains("isn't downloaded"));
+    // Not signed in: the check itself fails, and says why.
+    assert!(check("cars").await.contains("Not signed in"));
+    let e = change::repair(&*h, "cars", None).unwrap_err();
+    assert!(e.contains("verify_asset first"), "{e}");
+    let mut busy = job("cars", "downloading");
+    busy.asset_id = "cars".into();
+    h.state.jobs.record(busy);
+    assert!(check("cars").await.contains("being downloaded"));
+}
+
+#[tokio::test]
+async fn refreshes_are_spaced_out() {
+    let h = Arc::new(open_host(1));
+    let first = change::refresh(h.clone(), vec![Source::Fab, Source::Fab]).await;
+    assert_eq!(first.len(), 1);
+    assert!(first[0].problem.as_ref().unwrap().contains("Not signed in"));
+    let second = change::refresh(h.clone(), vec![Source::Fab]).await;
+    assert!(second[0].problem.as_ref().unwrap().contains("5 minutes"));
 }
 
 // ───────────── over HTTP ─────────────
@@ -475,21 +754,30 @@ async fn an_agent_can_look_around() {
         .unwrap()
         .iter()
         .map(|t| {
-            assert_eq!(t["annotations"]["readOnlyHint"], true);
-            t["name"].as_str().unwrap()
+            let name = t["name"].as_str().unwrap();
+            let looks = ["get_", "list_", "search_", "preview_"];
+            let looks = looks.iter().any(|p| name.starts_with(p));
+            assert_eq!(t["annotations"]["readOnlyHint"], looks, "{name}");
+            name
         })
         .collect();
     names.sort();
     assert_eq!(
         names,
         [
+            "add_to_project",
+            "cancel_job",
+            "download_assets",
             "get_asset",
             "get_jobs",
             "get_status",
             "list_asset_files",
             "list_projects",
             "preview_add",
-            "search_assets"
+            "refresh_library",
+            "repair_asset",
+            "search_assets",
+            "verify_asset"
         ]
     );
     let tool = async |name: &str, args: Value| {
@@ -501,6 +789,8 @@ async fn an_agent_can_look_around() {
     let r = tool("get_status", json!({})).await;
     assert_eq!(r["structuredContent"]["signedIn"], false);
     assert_eq!(r["structuredContent"]["changesAllowed"], false);
+    let want = json!({"assets": [{"source": "fab", "id": "stop"}]});
+    assert_eq!(tool("download_assets", want).await["isError"], true);
     let r = tool("list_projects", json!({})).await;
     let listed = r["structuredContent"]["projects"].as_array().unwrap();
     assert!(listed.iter().any(|p| p["engineVersion"] == "5.6"));

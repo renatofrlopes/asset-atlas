@@ -1,5 +1,5 @@
 // Agent access: the switch for the MCP server AI agents connect to, and how to set a client up.
-import { api, type AgentsView } from "./api";
+import { api, type AgentsView, type ApprovalRequest } from "./api";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -58,7 +58,7 @@ export async function showAgents(changed: (on: boolean) => void) {
       draw(await work());
     } catch (e) {
       const now = await api.getAgents().catch(() => null);
-      draw({ enabled: false, url: null, token: null, ...now, error: String(e) });
+      draw({ enabled: false, canChange: false, url: null, token: null, ...now, error: String(e) });
     }
   };
 
@@ -72,9 +72,22 @@ export async function showAgents(changed: (on: boolean) => void) {
         className: "hint",
         textContent:
           "Agents on this computer can then search your Fab library and the free libraries, and see your projects " +
-          "and downloads. They can't download, add or change anything.",
+          "and downloads.",
       }),
     ];
+    if (v.enabled) {
+      const change = el("input", { type: "checkbox", checked: v.canChange });
+      change.onchange = () => void run(() => api.setAgentsChange(change.checked));
+      parts.push(
+        el("label", { className: "switch" }, change, "Let them download assets and add them to my projects"),
+        el("p", {
+          className: "hint",
+          textContent:
+            "Only to projects in this app's list, and never replacing files that differ. Downloads over 10 GB ask you " +
+            "first. Everything shows in the downloads panel, where you can cancel it.",
+        }),
+      );
+    }
     if (v.error) parts.push(el("p", { className: "error", textContent: v.error }));
     if (v.url) {
       const fresh = el("button", { textContent: "New token" });
@@ -101,4 +114,72 @@ export async function showAgents(changed: (on: boolean) => void) {
   document.body.append(dlg);
   dlg.showModal();
   await run(api.getAgents);
+}
+
+// ───────────── approvals ─────────────
+
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+const size = (n: number) => (n >= 1024 ** 3 ? gb(n) : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`);
+
+/** Asks about one download. Closing the dialog another way means no. */
+function askApproval(r: ApprovalRequest): { answer: Promise<boolean>; close: () => void } {
+  let allow = false;
+  const no = el("button", { textContent: "Don't allow", onclick: () => dlg.close() });
+  const yes = el("button", {
+    className: "primary",
+    textContent: "Allow",
+    onclick: () => {
+      allow = true;
+      dlg.close();
+    },
+  });
+  const total = r.sizeIncomplete ? (r.totalBytes ? `at least ${gb(r.totalBytes)}` : "an unknown amount") : gb(r.totalBytes);
+  const rows = r.assets.map((a) =>
+    el("tr", {}, el("td", { textContent: a.title }), el("td", { className: "num", textContent: a.bytes === null ? "Size unknown" : size(a.bytes) })),
+  );
+  const dlg = el(
+    "dialog",
+    { className: "report agents" },
+    el("h2", { textContent: `An AI agent wants to download ${total}` }),
+    el("p", { textContent: r.project ? `The assets then go into your project ${r.project}.` : "The assets go into your download folders." }),
+    el("div", { className: "report-list" }, el("table", {}, el("tbody", {}, ...rows))),
+    el("div", { className: "row end" }, no, yes),
+  );
+  const answer = new Promise<boolean>((resolve) =>
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      resolve(allow);
+    }),
+  );
+  document.body.append(dlg);
+  dlg.showModal();
+  return { answer, close: () => dlg.close() };
+}
+
+let open: { id: string; close: () => void } | null = null;
+
+/** Shows the waiting downloads one after another. Call again whenever they may have changed. */
+export async function checkApprovals(toast: (msg: string) => void) {
+  const waiting = await api.getApprovals().catch(() => []);
+  if (open) {
+    // Answered elsewhere, e.g. by switching changes off.
+    if (!waiting.some((r) => r.id === open?.id)) open.close();
+    return;
+  }
+  const next = waiting[0];
+  if (!next) return;
+  const shown = askApproval(next);
+  open = { id: next.id, close: shown.close };
+  const allow = await shown.answer;
+  open = null;
+  const still = await api.getApprovals().catch(() => []);
+  if (still.some((r) => r.id === next.id)) {
+    try {
+      await api.answerApproval(next.id, allow);
+    } catch (e) {
+      toast(String(e));
+      return;
+    }
+  }
+  await checkApprovals(toast);
 }

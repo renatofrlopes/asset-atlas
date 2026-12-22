@@ -18,6 +18,8 @@ pub struct Config {
     pub fab_store: Option<String>,
     /// AI agents may look at the library, projects and jobs (runs the MCP server).
     pub agents_look: bool,
+    /// They may also download assets and add them to projects.
+    pub agents_change: bool,
 }
 
 impl Default for Config {
@@ -31,6 +33,7 @@ impl Default for Config {
             last_tab: "fab".into(),
             fab_store: None,
             agents_look: false,
+            agents_change: false,
         }
     }
 }
@@ -80,6 +83,7 @@ mod tests {
             last_tab: "polyhaven".into(),
             fab_store: Some("accepted".into()),
             agents_look: true,
+            agents_change: true,
         };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
@@ -97,6 +101,6 @@ mod tests {
         assert_eq!(c.free_size, "2K");
         assert_eq!(c.last_tab, "fab");
         assert_eq!(c.fab_store, None);
-        assert!(!c.agents_look);
+        assert!(!c.agents_look && !c.agents_change);
     }
 }

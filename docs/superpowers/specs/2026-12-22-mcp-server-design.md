@@ -50,22 +50,27 @@ process, so both could write one cache folder).
 | `get_jobs` | Job states; can wait up to 45 s for one to end (clients commonly give up at 60 s) | `jobs::JobBoard` |
 | **Change** | | |
 | `refresh_library` | Reload the Fab library and catalogs | `get_library`, `get_catalog` |
-| `download_asset` | Queue a download | `start_downloads`, `start_free_download` |
+| `download_assets` | Queue downloads | `start_downloads`, `start_free_download` |
 | `add_to_project` | Download if needed, then copy | `start_add_to_project`, `start_free_add` |
 | `verify_asset`, `repair_asset` | Check files, fetch bad ones again | `verify`, `repair_asset` |
 | `cancel_job` | Cancel a job an agent started | `DownloadManager::cancel` |
 
-Fab adds return `/Game/...` paths (the files are `.uasset`). Free adds return file paths to import.
+`download_assets` and `add_to_project` take up to 20 assets and return job keys at once. All or nothing:
+one asset that can't be done stops the call. After an add, `list_asset_files` gives `/Game/...` paths for
+Fab assets (`.uasset` files) and, with `project_path`, the files to import for free assets.
 
 ## Rules
 
 - Off by default. Two switches in the app: allow agents to look, allow agents to change things.
+- Switching agent access off also switches changes off, and declines what waits for approval.
 - With changes allowed, adding to a listed project needs no further prompt (owner's decision).
 - Only projects in the app's list are accepted. `add::project_for` takes any valid path today, so the
   MCP layer checks against `list_projects` itself.
 - Conflict policy is always `skip`; kept files are reported.
 - A download over **10 GB** needs the user's approval in the app (owner's decision). The limit counts
   what one call would download, all its assets together. An unknown size also asks.
+  The call returns an approval id at once; `get_jobs` waits for the answer and then lists the job keys.
+- A Fab build newer than the project's Unreal version is refused: Unreal can't load it.
 - Requests with a foreign `Origin` or `Host` header are refused, so web pages can't reach the server.
 - Titles and descriptions are written by sellers. They're returned as data and labelled untrusted.
 - Library refreshes and manifest reads are rate limited: Epic's APIs here are unofficial, and Fab's
@@ -82,4 +87,5 @@ Fab adds return `/Game/...` paths (the files are `.uasset`). Free adds return fi
 ## Open points
 
 - What the Unreal MCP server offers for importing free assets' textures and models. Check before
-  settling what `add_to_project` returns for them (phase 3).
+  settling the README's advice on them (phase 4). Until then agents get plain file paths, which don't
+  depend on it.

@@ -232,7 +232,7 @@ fn items_by_id(state: &AppState) -> Result<HashMap<String, LibraryItem>, String>
         .collect())
 }
 
-fn job_for(item: &LibraryItem, version: &str) -> Result<DownloadJob, String> {
+pub fn job_for(item: &LibraryItem, version: &str) -> Result<DownloadJob, String> {
     let artifact = crate::verify::pick_version_for_folder(item, version)
         .ok_or_else(|| format!("{} has no build for UE {version}.", item.title))?;
     Ok(DownloadJob {
@@ -243,6 +243,24 @@ fn job_for(item: &LibraryItem, version: &str) -> Result<DownloadJob, String> {
         engine_version: version.to_string(),
         only_files: None,
     })
+}
+
+/// The job that copies one version of an asset into a project.
+pub fn copy_job(
+    item: &LibraryItem,
+    ver: String,
+    project: &UeProject,
+) -> Result<(DownloadJob, JobInfo), String> {
+    let job = job_for(item, &ver)?;
+    let info = JobInfo {
+        key: format!("copy:{}:{}", item.asset_id, project.path),
+        kind: "copy",
+        target: Some(project.name.clone()),
+        asset_id: item.asset_id.clone(),
+        title: item.title.clone(),
+        engine_version: ver,
+    };
+    Ok((job, info))
 }
 
 /// Resolves every requested asset to a copy job before anything is queued, so one bad
@@ -259,16 +277,7 @@ pub fn prepare_copies(
             let item = items.get(id).ok_or_else(|| format!("Unknown asset {id}"))?;
             let selected = preferred.get(id).cloned().unwrap_or_default();
             let (ver, _) = choose_version(item, &selected, project.engine_version.as_deref());
-            let job = job_for(item, &ver)?;
-            let info = JobInfo {
-                key: format!("copy:{}:{}", id, project.path),
-                kind: "copy",
-                target: Some(project.name.clone()),
-                asset_id: id.clone(),
-                title: item.title.clone(),
-                engine_version: ver,
-            };
-            Ok((job, info))
+            copy_job(item, ver, project)
         })
         .collect()
 }
@@ -290,7 +299,7 @@ pub async fn check_add_to_project(
 }
 
 /// What adding each asset to the project would do. Changes nothing.
-pub async fn check_adds(
+async fn check_adds(
     state: &AppState,
     asset_ids: Vec<String>,
     project_path: &str,
@@ -298,7 +307,6 @@ pub async fn check_adds(
 ) -> Result<Vec<AddCheck>, String> {
     let project = require_unreal(project_for(project_path)?)?;
     let items = items_by_id(state)?;
-    let dst = PathBuf::from(&project.dir).join("Content");
     let mut out = Vec::new();
     for id in asset_ids {
         let item = items
@@ -307,31 +315,56 @@ pub async fn check_adds(
         let selected = preferred.get(&id).cloned().unwrap_or_default();
         let (ver, needs_download) =
             choose_version(item, &selected, project.engine_version.as_deref());
-        let check = check_versions(&ver, project.engine_version.as_deref());
-        let conflicts = if needs_download {
-            0
-        } else {
-            let src = crate::library::target_folder(state, &item.asset_id, &item.title, &ver)?
-                .join("Content");
-            let (s, d) = (src.clone(), dst.clone());
-            tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| format!("Couldn't read {}: {e}", src.display()))?
-                .conflicts
-                .len()
-        };
-        out.push(AddCheck {
-            asset_id: id.clone(),
-            title: item.title.clone(),
-            message: version_warning(check, &ver, project.engine_version.as_deref()),
-            use_version: ver,
-            needs_download,
-            version_check: check,
-            conflicts,
-        });
+        out.push(check_add(state, item, ver, needs_download, &project).await?);
     }
     Ok(out)
+}
+
+/// What adding this version of an asset to the project would do. Changes nothing.
+pub async fn check_add(
+    state: &AppState,
+    item: &LibraryItem,
+    ver: String,
+    needs_download: bool,
+    project: &UeProject,
+) -> Result<AddCheck, String> {
+    let check = check_versions(&ver, project.engine_version.as_deref());
+    let conflicts = if needs_download {
+        0
+    } else {
+        let src = crate::library::target_folder(state, &item.asset_id, &item.title, &ver)?
+            .join("Content");
+        let (s, d) = (src.clone(), PathBuf::from(&project.dir).join("Content"));
+        tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Couldn't read {}: {e}", src.display()))?
+            .conflicts
+            .len()
+    };
+    Ok(AddCheck {
+        asset_id: item.asset_id.clone(),
+        title: item.title.clone(),
+        message: version_warning(check, &ver, project.engine_version.as_deref()),
+        use_version: ver,
+        needs_download,
+        version_check: check,
+        conflicts,
+    })
+}
+
+/// Queues a copy. False when the same one is already queued.
+pub fn queue_copy(
+    app: &AppHandle,
+    job: DownloadJob,
+    info: JobInfo,
+    project: UeProject,
+    policy: ConflictPolicy,
+) -> bool {
+    let (h, i) = (app.clone(), info.clone());
+    enqueue_job(app, &info, move |tok| {
+        run_copy(h, job, i, project, policy, tok)
+    })
 }
 
 async fn run_copy(
@@ -417,9 +450,9 @@ pub fn start_add_to_project(
     let items = items_by_id(&state)?;
     let mut rejected = Vec::new();
     for (job, info) in prepare_copies(&items, &asset_ids, &preferred, &project)? {
-        let (h, i, p) = (app.clone(), info.clone(), project.clone());
-        if !enqueue_job(&app, &info, move |tok| run_copy(h, job, i, p, policy, tok)) {
-            rejected.push(info.asset_id);
+        let id = info.asset_id.clone();
+        if !queue_copy(&app, job, info, project.clone(), policy) {
+            rejected.push(id);
         }
     }
     Ok(rejected)

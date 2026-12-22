@@ -1,16 +1,16 @@
 //! What agents can look at: queries over the caches, folders and jobs. Nothing here changes
 //! anything the user has.
-use super::tools::{AssetRef, FilesArgs, KindArg, PreviewArgs, SearchArgs, Source};
+use super::tools::{AssetRef, FilesArgs, KindArg, SearchArgs, Source};
 use crate::error::AppError;
-use crate::jobs::{JobBoard, JobSnapshot};
+use crate::jobs::JobSnapshot;
 use crate::library::{LibraryItem, newest_engine, version_key};
-use crate::projects::{Engine, UeProject};
 use crate::sizes::{SizeCache, SizeInfo};
 use crate::sources::{CatalogItem, Kind, LibraryId, License, catalog, folder};
 use crate::state::AppState;
 use egs_api::api::types::fab_library::{FabAsset, FabLibrary};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,17 +41,22 @@ pub fn fab(state: &AppState) -> Option<Fab> {
     Some(Fab { raw, items })
 }
 
-pub fn fab_item(state: &AppState, id: &str) -> Result<LibraryItem, String> {
-    fab(state)
-        .ok_or(
-            "The Fab library isn't loaded yet. Ask the user to open the Fab tab in Asset Atlas.",
-        )?
-        .items
-        .remove(id)
-        .ok_or_else(|| format!("No Fab asset {id} in the library. Use search_assets to find ids."))
+pub const NO_LIBRARY: &str =
+    "The Fab library isn't loaded yet. Ask the user to open the Fab tab in Asset Atlas.";
+
+pub fn no_fab_asset(id: &str) -> String {
+    format!("No Fab asset {id} in the library. Use search_assets to find ids.")
 }
 
-fn free_item(state: &AppState, lib: LibraryId, id: &str) -> Result<CatalogItem, String> {
+pub fn fab_item(state: &AppState, id: &str) -> Result<LibraryItem, String> {
+    fab(state)
+        .ok_or(NO_LIBRARY)?
+        .items
+        .remove(id)
+        .ok_or_else(|| no_fab_asset(id))
+}
+
+pub fn free_item(state: &AppState, lib: LibraryId, id: &str) -> Result<CatalogItem, String> {
     catalog::load(&state.data_dir, lib)
         .ok_or_else(|| {
             format!(
@@ -70,14 +75,14 @@ fn free_item(state: &AppState, lib: LibraryId, id: &str) -> Result<CatalogItem, 
         })
 }
 
-fn free_states(state: &AppState, lib: LibraryId) -> HashMap<String, folder::AssetState> {
+pub fn free_states(state: &AppState, lib: LibraryId) -> HashMap<String, folder::AssetState> {
     crate::sources::commands::free_root(state)
         .map(|r| folder::scan(&r, lib))
         .unwrap_or_default()
 }
 
 /// Engine versions with a build, newest first.
-fn engine_versions(i: &LibraryItem) -> Vec<String> {
+pub fn engine_versions(i: &LibraryItem) -> Vec<String> {
     let mut v: Vec<String> = i
         .versions
         .iter()
@@ -97,7 +102,7 @@ pub struct SourceStatus {
     /// The list is on this computer and can be searched.
     pub loaded: bool,
     pub assets: usize,
-    pub updated_hours_ago: Option<u64>,
+    pub updated_minutes_ago: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,18 +123,18 @@ pub struct Status {
 }
 
 pub fn status(state: &AppState, signed_in: Option<bool>) -> Status {
-    let hours = |secs: u64| catalog::now_secs().saturating_sub(secs) / 3600;
+    let minutes = |secs: u64| catalog::now_secs().saturating_sub(secs) / 60;
     let fab_age = std::fs::metadata(state.data_dir.join("library.json"))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
-        .map(|d| d.as_secs() / 3600);
+        .map(|d| d.as_secs() / 60);
     let lib = crate::library::load_cached_library(state);
     let mut sources = vec![SourceStatus {
         source: Source::Fab,
         loaded: lib.is_some(),
         assets: lib.as_ref().map_or(0, |l| l.results.len()),
-        updated_hours_ago: lib.and(fab_age),
+        updated_minutes_ago: lib.and(fab_age),
     }];
     for l in LIBS {
         let c = catalog::load(&state.data_dir, l);
@@ -137,17 +142,17 @@ pub fn status(state: &AppState, signed_in: Option<bool>) -> Status {
             source: l.into(),
             loaded: c.is_some(),
             assets: c.as_ref().map_or(0, |c| c.items.len()),
-            updated_hours_ago: c.map(|c| hours(c.fetched_at)),
+            updated_minutes_ago: c.map(|c| minutes(c.fetched_at)),
         });
     }
-    let (free, free_size) = {
+    let (free, free_size, may_change) = {
         let c = state.config.lock().unwrap();
-        (c.free_library.clone(), c.free_size.clone())
+        (c.free_library.clone(), c.free_size.clone(), c.agents_change)
     };
     Status {
         app_version: env!("CARGO_PKG_VERSION"),
         signed_in,
-        changes_allowed: false,
+        changes_allowed: may_change,
         fab_download_folder: crate::library::effective_vault(state)
             .map(|p| p.display().to_string()),
         free_download_folder: free.map(|p| p.display().to_string()),
@@ -308,7 +313,7 @@ impl From<KindArg> for Kind {
 }
 
 /// "UE_5.6" and "5.6" both name 5.6.
-fn plain_version(v: &str) -> &str {
+pub fn plain_version(v: &str) -> &str {
     v.trim().trim_start_matches("UE_")
 }
 
@@ -493,6 +498,27 @@ impl Pace {
 #[derive(Default)]
 pub struct ManifestReads(tokio::sync::Mutex<(Pace, VecDeque<(String, FileList)>)>);
 
+/// An error from Epic, saying what the agent can do about it.
+pub fn epic_problem(e: AppError) -> String {
+    match e {
+        AppError::NotLoggedIn => NOT_SIGNED_IN.into(),
+        e => e.to_string(),
+    }
+}
+
+pub const NOT_SIGNED_IN: &str = "Not signed in to Epic. Ask the user to sign in in Asset Atlas.";
+
+impl ManifestReads {
+    /// Counts one manifest read made elsewhere for an agent.
+    pub async fn take(&self) -> Result<(), String> {
+        self.0.lock().await.0.take(Instant::now()).map_err(too_many)
+    }
+}
+
+fn too_many(secs: u64) -> String {
+    format!("Too many file lists read from Fab. Try again in {secs} seconds.")
+}
+
 async fn manifest_files(
     state: &AppState,
     item: &LibraryItem,
@@ -507,15 +533,9 @@ async fn manifest_files(
         let mut egs = state.egs.lock().await;
         crate::auth::ensure_session(state, &mut egs)
             .await
-            .map_err(|e| match e {
-                AppError::NotLoggedIn => {
-                    "Not signed in to Epic. Ask the user to sign in in Asset Atlas.".to_string()
-                }
-                e => e.to_string(),
-            })?;
+            .map_err(epic_problem)?;
     }
-    pace.take(Instant::now())
-        .map_err(|s| format!("Too many file lists read from Fab. Try again in {s} seconds."))?;
+    pace.take(Instant::now()).map_err(too_many)?;
     let m =
         crate::manifest::fetch_manifest_once(&state.egs, artifact, &item.namespace, &item.asset_id)
             .await
@@ -535,7 +555,11 @@ async fn manifest_files(
 }
 
 /// A build's size, read from Fab when the app doesn't know it yet.
-async fn build_size(state: &AppState, item: &LibraryItem, version: &str) -> Result<Bytes, String> {
+pub async fn build_size(
+    state: &AppState,
+    item: &LibraryItem,
+    version: &str,
+) -> Result<Bytes, String> {
     let artifact = crate::verify::pick_version_for_folder(item, version)
         .ok_or_else(|| format!("No build for {version}"))?;
     let known = || SizeCache::load(&state.data_dir).0.get(&artifact).copied();
@@ -563,7 +587,11 @@ pub struct PackFile {
 #[serde(rename_all = "camelCase")]
 pub struct FilesResult {
     pub title: String,
-    pub engine_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    /// The folder the paths are in, when the files are on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub total: usize,
     pub total_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -579,7 +607,7 @@ pub fn game_path(path: &str) -> Option<String> {
     Some(format!("/Game/{p}"))
 }
 
-fn pick_build(item: &LibraryItem, asked: Option<&str>) -> Result<String, String> {
+pub fn pick_build(item: &LibraryItem, asked: Option<&str>) -> Result<String, String> {
     match asked.map(plain_version) {
         Some(v) if engine_versions(item).iter().any(|e| e == v) => Ok(v.to_string()),
         Some(v) => Err(format!(
@@ -596,29 +624,80 @@ fn pick_build(item: &LibraryItem, asked: Option<&str>) -> Result<String, String>
     }
 }
 
-/// The files of a finished download, read from its folder.
-fn local_files(state: &AppState, item: &LibraryItem, version: &str) -> Option<Vec<(String, u64)>> {
-    if !item.downloaded.iter().any(|v| v == version) {
-        return None;
-    }
-    let dir = crate::library::target_folder(state, &item.asset_id, &item.title, version).ok()?;
+/// Every file in `dir` with its size, but not the app's own marker files.
+fn files_in(dir: &Path) -> Option<Vec<(String, u64)>> {
     let mut v = vec![];
-    crate::copy::walk(&dir, &dir, &mut v).ok()?;
+    crate::copy::walk(dir, dir, &mut v).ok()?;
+    v.retain(|(p, _)| !p.starts_with(".assetatlas"));
     v.sort();
     (!v.is_empty()).then_some(v)
 }
 
+/// The files of a finished download, read from its folder.
+fn local_files(
+    state: &AppState,
+    item: &LibraryItem,
+    version: &str,
+) -> Option<(PathBuf, Vec<(String, u64)>)> {
+    if !item.downloaded.iter().any(|v| v == version) {
+        return None;
+    }
+    let dir = crate::library::target_folder(state, &item.asset_id, &item.title, version).ok()?;
+    files_in(&dir).map(|v| (dir, v))
+}
+
 pub async fn files(state: &AppState, a: &FilesArgs) -> Result<FilesResult, String> {
+    if let Some(lib) = a.source.and_then(Source::library) {
+        return free_files(state, lib, a);
+    }
+    if a.project_path.is_some() {
+        return Err("project_path is for free assets. A Fab asset's files are at the same gamePath in every project it's added to.".into());
+    }
     let item = fab_item(state, &a.id)?;
     let version = pick_build(&item, a.engine_version.as_deref())?;
-    let all: FileList = match local_files(state, &item, &version) {
-        Some(v) => Arc::new(v),
+    let (dir, all): (Option<PathBuf>, FileList) = match local_files(state, &item, &version) {
+        Some((d, v)) => (Some(d), Arc::new(v)),
         None => {
             let artifact = crate::verify::pick_version_for_folder(&item, &version)
                 .ok_or_else(|| format!("{} has no build for {version}.", item.title))?;
-            manifest_files(state, &item, &artifact).await?
+            (None, manifest_files(state, &item, &artifact).await?)
         }
     };
+    Ok(file_page(a, item.title, Some(version), dir, &all))
+}
+
+/// A free asset's files: in a project it was added to, or in the download folder.
+fn free_files(state: &AppState, lib: LibraryId, a: &FilesArgs) -> Result<FilesResult, String> {
+    let item = free_item(state, lib, &a.id)?;
+    let dir = match &a.project_path {
+        Some(p) => {
+            crate::freecopy::dest_dir(&super::plan::listed_project(state, p)?, lib, &item.id)
+        }
+        None => {
+            let sizes = free_states(state, lib).remove(&item.id).unwrap_or_default();
+            let root = crate::sources::commands::free_root(state);
+            root.zip(sizes.complete.last())
+                .and_then(|(r, s)| folder::size_dir(&r, lib, &item.id, s).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "{} isn't downloaded, so its files can't be listed.",
+                        item.title
+                    )
+                })?
+        }
+    };
+    let all =
+        files_in(&dir).ok_or_else(|| format!("{} isn't in {}.", item.title, dir.display()))?;
+    Ok(file_page(a, item.title, None, Some(dir), &all))
+}
+
+fn file_page(
+    a: &FilesArgs,
+    title: String,
+    engine_version: Option<String>,
+    dir: Option<PathBuf>,
+    all: &[(String, u64)],
+) -> FilesResult {
     let text = a.contains.as_deref().unwrap_or("").to_lowercase();
     let hits: Vec<&(String, u64)> = all
         .iter()
@@ -627,9 +706,10 @@ pub async fn files(state: &AppState, a: &FilesArgs) -> Result<FilesResult, Strin
     let total_bytes = hits.iter().map(|(_, n)| n).sum();
     let limit = a.limit.unwrap_or(100).clamp(1, 500) as usize;
     let (total, next_offset, files) = page(hits, a.offset, limit);
-    Ok(FilesResult {
-        title: item.title,
-        engine_version: version,
+    FilesResult {
+        title,
+        engine_version,
+        folder: dir.map(|d| d.display().to_string()),
         total,
         total_bytes,
         next_offset,
@@ -642,282 +722,83 @@ pub async fn files(state: &AppState, a: &FilesArgs) -> Result<FilesResult, Strin
             })
             .collect(),
         note: UNTRUSTED,
-    })
-}
-
-// ───────────── preview_add ─────────────
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preview {
-    pub source: Option<Source>,
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Fab: the build that would be used.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub engine_version: Option<String>,
-    /// Free assets: the texture size that would be used.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    pub needs_download: bool,
-    /// Absent when a download is needed but its size isn't known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub download_bytes: Option<u64>,
-    /// The project folder it goes into.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub destination: Option<String>,
-    /// Files already in the project with different content. They would be kept, not replaced.
-    pub differing_files_kept: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-    /// Why this asset can't be added.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewResult {
-    pub project: String,
-    pub engine: Engine,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_engine_version: Option<String>,
-    pub assets: Vec<Preview>,
-    pub total_download_bytes: u64,
-    /// Some download sizes aren't known, so the total is too low.
-    pub size_incomplete: bool,
-}
-
-/// The project in the app's list with this path. Agents can't name any other folder.
-pub fn listed_project(state: &AppState, path: &str) -> Result<UeProject, String> {
-    crate::add::pick_project(
-        crate::projects::listed(state),
-        path,
-        crate::platform::Os::current(),
-    )
-    .ok_or_else(|| {
-        format!(
-            "{path} isn't in Asset Atlas's project list. Use a path from list_projects, or ask the user to add the project in the app."
-        )
-    })
-}
-
-/// The build to use when the agent names none: the project's version, else the closest older
-/// one, else the closest newer one.
-pub fn default_build(item: &LibraryItem, project: Option<&str>) -> Option<String> {
-    let all = engine_versions(item);
-    let Some(p) = project.map(version_key) else {
-        return all.first().cloned();
-    };
-    all.iter()
-        .find(|v| version_key(v) <= p)
-        .or(all.last())
-        .cloned()
-}
-
-async fn preview_fab(state: &AppState, r: &AssetRef, p: &UeProject) -> Result<Preview, String> {
-    let item = fab_item(state, &r.id)?;
-    let asked = r
-        .engine_version
-        .as_deref()
-        .map(|v| pick_build(&item, Some(v)))
-        .transpose()?;
-    let selected = asked
-        .clone()
-        .or_else(|| default_build(&item, p.engine_version.as_deref()))
-        .ok_or_else(|| format!("{} has no Unreal build.", item.title))?;
-    let check = crate::add::check_adds(
-        state,
-        vec![r.id.clone()],
-        &p.path,
-        HashMap::from([(r.id.clone(), selected)]),
-    )
-    .await?
-    .pop()
-    .ok_or("Nothing to add.")?;
-    let mut warnings: Vec<String> = check.message.into_iter().collect();
-    if let Some(a) = asked.filter(|a| *a != check.use_version) {
-        warnings.push(format!(
-            "{} is already downloaded, so it's used instead of {a}.",
-            check.use_version
-        ));
     }
-    let download_bytes = if check.needs_download {
-        match build_size(state, &item, &check.use_version).await {
-            Ok(b) => Some(b.download_bytes),
-            Err(e) => {
-                warnings.push(format!("Download size unknown: {e}"));
-                None
-            }
-        }
-    } else {
-        Some(0)
-    };
-    Ok(Preview {
-        title: Some(check.title),
-        engine_version: Some(check.use_version),
-        needs_download: check.needs_download,
-        download_bytes,
-        destination: Some(in_project(p, "Content")),
-        differing_files_kept: check.conflicts,
-        warnings,
-        ..Default::default()
-    })
-}
-
-fn in_project(p: &UeProject, sub: &str) -> String {
-    std::path::Path::new(&p.dir).join(sub).display().to_string()
-}
-
-async fn preview_free(
-    state: &AppState,
-    lib: LibraryId,
-    r: &AssetRef,
-    p: &UeProject,
-) -> Result<Preview, String> {
-    let item = free_item(state, lib, &r.id)?;
-    let check = crate::freecopy::check_free(state, lib.key(), &r.id, &p.path)
-        .await
-        .map_err(|e| match e.as_str() {
-            "noFolder" => "No folder is set for free assets. Ask the user to download one from the Poly Haven or ambientCG tab first.".to_string(),
-            _ => e,
-        })?;
-    let mut warnings = vec![];
-    let download_bytes = if check.needs_download {
-        let plan = crate::sources::commands::plan_for(lib, &item, &check.size).await;
-        let size = plan
-            .ok()
-            .and_then(|p| p.files.iter().map(|f| f.size).sum::<Option<u64>>());
-        if size.is_none() {
-            warnings.push("Download size unknown.".into());
-        }
-        size
-    } else {
-        Some(0)
-    };
-    if item.license.attribution || !item.license.commercial {
-        warnings.push(format!(
-            "License {}: {}{}.",
-            item.license.label,
-            if item.license.attribution {
-                "the author must be credited"
-            } else {
-                "no credit needed"
-            },
-            if item.license.commercial {
-                ""
-            } else {
-                ", no commercial use"
-            }
-        ));
-    }
-    let dest = crate::freecopy::dest_dir(p, lib, &item.id);
-    Ok(Preview {
-        title: Some(item.title),
-        size: Some(check.size),
-        needs_download: check.needs_download,
-        download_bytes,
-        destination: Some(dest.display().to_string()),
-        differing_files_kept: check.conflicts,
-        warnings,
-        ..Default::default()
-    })
-}
-
-pub const MAX_PREVIEW: usize = 20;
-
-pub async fn preview(
-    state: &AppState,
-    project: UeProject,
-    a: &PreviewArgs,
-) -> Result<PreviewResult, String> {
-    if a.assets.is_empty() || a.assets.len() > MAX_PREVIEW {
-        return Err(format!("Name between 1 and {MAX_PREVIEW} assets."));
-    }
-    let mut assets = Vec::new();
-    for r in &a.assets {
-        let done = match r.source.library() {
-            None => preview_fab(state, r, &project).await,
-            Some(l) => preview_free(state, l, r, &project).await,
-        };
-        let mut one = done.unwrap_or_else(|e| Preview {
-            error: Some(e),
-            ..Default::default()
-        });
-        one.source = Some(r.source);
-        one.id = r.id.clone();
-        assets.push(one);
-    }
-    Ok(PreviewResult {
-        project: project.name,
-        engine: project.engine,
-        project_engine_version: project.engine_version,
-        total_download_bytes: assets.iter().filter_map(|p| p.download_bytes).sum(),
-        size_incomplete: assets
-            .iter()
-            .any(|p| p.error.is_none() && p.download_bytes.is_none()),
-        assets,
-    })
 }
 
 // ───────────── get_jobs ─────────────
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct JobView {
+    #[serde(flatten)]
+    pub job: JobSnapshot,
+    /// An agent started it, so cancel_job works on it.
+    pub started_by_agent: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JobsResult {
-    /// Most recently queued first.
-    pub jobs: Vec<JobSnapshot>,
+    /// Running ones first, then the most recently queued.
+    pub jobs: Vec<JobView>,
+    /// Downloads that needed the user's approval, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<super::change::Request>,
     /// Asked-for keys the app doesn't know (never queued, or before the app last started).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unknown: Vec<String>,
 }
 
-/// Unfinished jobs listed first when no keys are given, then the latest finished ones.
 const MAX_JOBS: usize = 50;
 
-fn jobs_now(board: &JobBoard, keys: &[String]) -> JobsResult {
+fn jobs_now(state: &AppState, keys: &[String]) -> JobsResult {
+    let work = &state.agents.work;
+    let view = |job: JobSnapshot| JobView {
+        started_by_agent: work.started(&state.jobs, &job.key),
+        job,
+    };
     if keys.is_empty() {
         let (active, ended): (Vec<_>, Vec<_>) =
-            board.list().into_iter().partition(|j| !j.finished());
+            state.jobs.list().into_iter().partition(|j| !j.finished());
         let room = MAX_JOBS.saturating_sub(active.len());
+        let shown = active.into_iter().chain(ended.into_iter().take(room));
         return JobsResult {
-            jobs: active
-                .into_iter()
-                .chain(ended.into_iter().take(room))
-                .collect(),
+            jobs: shown.map(view).collect(),
+            approvals: work.requests(),
             unknown: vec![],
         };
     }
-    let mut r = JobsResult {
-        jobs: vec![],
-        unknown: vec![],
-    };
+    let mut r = JobsResult::default();
     for k in keys {
-        match board.get(k) {
-            Some(j) => r.jobs.push(j),
-            None => r.unknown.push(k.clone()),
+        if let Some(j) = state.jobs.get(k) {
+            r.jobs.push(view(j));
+        } else if let Some(a) = work.request(k) {
+            r.approvals.push(a);
+        } else {
+            r.unknown.push(k.clone());
         }
     }
     r
 }
 
-/// The jobs, after waiting up to `wait` for one that's running now to end.
-pub async fn jobs(board: &JobBoard, keys: &[String], wait: Duration) -> JobsResult {
+/// Keys of the jobs still running and the approvals still waiting.
+fn open(r: &JobsResult) -> Vec<String> {
+    let jobs = r.jobs.iter().filter(|j| !j.job.finished());
+    let asks = r.approvals.iter().filter(|a| a.waiting());
+    jobs.map(|j| j.job.key.clone())
+        .chain(asks.map(|a| a.id.clone()))
+        .collect()
+}
+
+/// The jobs, after waiting up to `wait` for a running one to end or an approval to be answered.
+pub async fn jobs(state: &AppState, keys: &[String], wait: Duration) -> JobsResult {
     let until = tokio::time::Instant::now() + wait;
-    let running: Vec<String> = jobs_now(board, keys)
-        .jobs
-        .into_iter()
-        .filter(|j| !j.finished())
-        .map(|j| j.key)
-        .collect();
-    while !running.is_empty()
+    let watched = open(&jobs_now(state, keys));
+    while !watched.is_empty()
         && tokio::time::Instant::now() < until
-        && running
-            .iter()
-            .all(|k| board.get(k).is_some_and(|j| !j.finished()))
+        && open(&jobs_now(state, &watched)).len() == watched.len()
     {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    jobs_now(board, keys)
+    jobs_now(state, keys)
 }

@@ -1151,7 +1151,8 @@ pub async fn ensure_downloaded(
     Ok(folder)
 }
 
-fn enqueue(app: &AppHandle, job: DownloadJob) -> bool {
+/// Queues a download. False when the asset is already downloading.
+pub fn enqueue(app: &AppHandle, job: DownloadJob) -> bool {
     let (h, info) = (app.clone(), JobInfo::download(&job));
     enqueue_job(app, &info, move |tok| run_download(h, job, tok))
 }

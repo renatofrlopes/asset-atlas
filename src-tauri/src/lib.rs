@@ -105,6 +105,9 @@ pub fn run() {
             mcp::get_agents,
             mcp::set_agents,
             mcp::new_agent_token,
+            mcp::set_agents_change,
+            mcp::get_approvals,
+            mcp::answer_approval,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

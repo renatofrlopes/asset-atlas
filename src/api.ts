@@ -201,14 +201,29 @@ export type FreeStart = "queued" | "alreadyComplete" | "alreadyQueued" | "noFold
 /** Agent access (the MCP server); `url` and `token` are set while it runs. */
 export interface AgentsView {
   enabled: boolean;
+  /** They may also download and add assets. */
+  canChange: boolean;
   url: string | null;
   token: string | null;
   error: string | null;
 }
 
+/** A large download an agent asked for, waiting for the user's answer. */
+export interface ApprovalRequest {
+  id: string;
+  /** Project name when the assets are also added to one. */
+  project?: string;
+  assets: { title: string; bytes: number | null }[];
+  totalBytes: number;
+  sizeIncomplete: boolean;
+}
+
 export const api = {
   getAgents: () => invoke<AgentsView>("get_agents"),
   setAgents: (enabled: boolean) => invoke<AgentsView>("set_agents", { enabled }),
+  setAgentsChange: (allowed: boolean) => invoke<AgentsView>("set_agents_change", { allowed }),
+  getApprovals: () => invoke<ApprovalRequest[]>("get_approvals"),
+  answerApproval: (id: string, allow: boolean) => invoke<void>("answer_approval", { id, allow }),
   newAgentToken: () => invoke<AgentsView>("new_agent_token"),
   authStatus: () => invoke<string | null>("auth_status"),
   openLoginWindow: () => invoke<void>("open_login_window"),
@@ -274,6 +289,13 @@ export const api = {
 };
 
 export const events = {
+  /** Something an agent did, as a sentence. */
+  onAgentActivity: (cb: (text: string) => void): Promise<UnlistenFn> =>
+    listen<string>("agent-activity", (e) => cb(e.payload)),
+  /** A download waits for an answer, or no longer does. */
+  onApprovals: (cb: () => void): Promise<UnlistenFn> => listen("agent-approvals", () => cb()),
+  /** An agent had the Fab library read again. */
+  onLibraryChanged: (cb: () => void): Promise<UnlistenFn> => listen("library-changed", () => cb()),
   onAuthChanged: (cb: (name: string | null) => void): Promise<UnlistenFn> =>
     listen<string | null>("auth-changed", (e) => cb(e.payload)),
   onAuthError: (cb: (msg: string) => void): Promise<UnlistenFn> =>
