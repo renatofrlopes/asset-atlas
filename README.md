@@ -109,6 +109,18 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
    have them. A badge counts the ones you don't have yet; the app checks at start and every 6 hours.
    Fab doesn't let apps claim these, so **Open on fab.com** and claim them there.
 
+### AI agents
+
+**Agents** (top right) lets AI agents on your computer use your library over
+[MCP](https://modelcontextprotocol.io), for example next to an Unreal MCP server. It's off until you
+switch it on, and the dialog has the settings to paste into your agent.
+
+Agents can search your Fab library and the free libraries, see an asset's details, picture and files, list
+your projects, check what adding an asset would do, and follow downloads. They can't download, add or
+change anything, search the Fab store, or see your sign-in. What an agent reads goes to whichever AI
+service runs it. Listing the files of a pack you haven't downloaded asks Fab through the unofficial API
+described above, at most 10 times a minute.
+
 ## Where things are stored
 
 | What | Where |
@@ -120,6 +132,7 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 | Free-library downloads | your library folder, as `<Library>/<asset id>/<size>/` with `LICENSE.txt`; `.assetatlas.json` marks a finished size, `.assetatlas-incomplete` an unfinished one |
 | Free-library catalogs (refreshed daily) | `catalogs/` in the settings folder above |
 | fab.com sign-in (cookies of the hidden fab.com page) | `fab-web/` in the settings folder above |
+| Agent access: port and token | `mcp.json` in the settings folder above (readable only by you on macOS and Linux) |
 | Last free-picks check | `fab-picks.json` in the settings folder above |
 
 ## Building
@@ -170,6 +183,8 @@ src-tauri/src/
   normals.rs         DirectX <-> OpenGL normal-map conversion
   search.rs          combined search (All tab): matching and ranking
   sources/           free libraries: Poly Haven and ambientCG catalogs, downloads, library folder
+  jobs.rs            latest state of every queue job
+  mcp/               MCP server for AI agents: server and token, tools, queries
   fabweb/            Fab store: hidden fab.com page and its request bridge, search, claiming
 docs/superpowers/    design specs and implementation plans
 ```

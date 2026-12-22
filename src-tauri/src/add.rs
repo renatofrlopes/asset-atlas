@@ -280,9 +280,24 @@ pub async fn check_add_to_project(
     project_path: String,
     preferred: HashMap<String, String>,
 ) -> Result<Vec<AddCheck>, String> {
-    let state = app.state::<AppState>();
-    let project = require_unreal(project_for(&project_path)?)?;
-    let items = items_by_id(&state)?;
+    check_adds(
+        &app.state::<AppState>(),
+        asset_ids,
+        &project_path,
+        preferred,
+    )
+    .await
+}
+
+/// What adding each asset to the project would do. Changes nothing.
+pub async fn check_adds(
+    state: &AppState,
+    asset_ids: Vec<String>,
+    project_path: &str,
+    preferred: HashMap<String, String>,
+) -> Result<Vec<AddCheck>, String> {
+    let project = require_unreal(project_for(project_path)?)?;
+    let items = items_by_id(state)?;
     let dst = PathBuf::from(&project.dir).join("Content");
     let mut out = Vec::new();
     for id in asset_ids {
@@ -296,7 +311,7 @@ pub async fn check_add_to_project(
         let conflicts = if needs_download {
             0
         } else {
-            let src = crate::library::target_folder(&state, &item.asset_id, &item.title, &ver)?
+            let src = crate::library::target_folder(state, &item.asset_id, &item.title, &ver)?
                 .join("Content");
             let (s, d) = (src.clone(), dst.clone());
             tauri::async_runtime::spawn_blocking(move || plan_copy(&s, &d))

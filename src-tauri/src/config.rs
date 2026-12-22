@@ -16,6 +16,8 @@ pub struct Config {
     pub last_tab: String,
     /// Answer to the "Use fab.com from the app?" notice: "accepted", "declined" or not asked.
     pub fab_store: Option<String>,
+    /// AI agents may look at the library, projects and jobs (runs the MCP server).
+    pub agents_look: bool,
 }
 
 impl Default for Config {
@@ -28,6 +30,7 @@ impl Default for Config {
             free_size: "2K".into(),
             last_tab: "fab".into(),
             fab_store: None,
+            agents_look: false,
         }
     }
 }
@@ -76,6 +79,7 @@ mod tests {
             free_size: "4K".into(),
             last_tab: "polyhaven".into(),
             fab_store: Some("accepted".into()),
+            agents_look: true,
         };
         c.save(d.path()).unwrap();
         assert_eq!(Config::load(d.path()), c);
@@ -93,5 +97,6 @@ mod tests {
         assert_eq!(c.free_size, "2K");
         assert_eq!(c.last_tab, "fab");
         assert_eq!(c.fab_store, None);
+        assert!(!c.agents_look);
     }
 }

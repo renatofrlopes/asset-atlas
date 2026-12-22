@@ -1,3 +1,4 @@
+import { showAgents } from "./agents";
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
 import { showFreePicks } from "./fabstore";
@@ -128,6 +129,14 @@ view.className = "view";
 const queueHost = document.createElement("div");
 queueHost.className = "queue";
 
+/** Agents can connect right now. */
+let agentsOn = false;
+function setAgentsOn(on: boolean) {
+  if (on === agentsOn) return;
+  agentsOn = on;
+  renderTabs();
+}
+
 function renderTabs() {
   tabBar.replaceChildren(
     ...TABS.map((t) =>
@@ -137,6 +146,12 @@ function renderTabs() {
         onclick: () => showTab(t.id),
       }),
     ),
+    el("button", {
+      className: "tab agents-button",
+      textContent: agentsOn ? "Agents: on" : "Agents",
+      title: "Let AI agents use your library",
+      onclick: () => void showAgents(setAgentsOn),
+    }),
   );
 }
 
@@ -1187,6 +1202,7 @@ async function boot() {
   currentTab = TABS.some((t) => t.id === last) ? (last as Tab) : "fab";
   app.replaceChildren(tabBar, view, queueHost);
   renderTabs();
+  void api.getAgents().then((v) => setAgentsOn(v.url !== null), () => {});
   if (currentTab !== "fab") showView();
   else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
   await checkSession();

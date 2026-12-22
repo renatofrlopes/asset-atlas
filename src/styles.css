@@ -184,3 +184,16 @@ td.title a:hover { color: var(--accent-hi); text-decoration: underline; }
 .badge { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 18px; text-align: center; }
 tr.dim { opacity: 0.5; }
 dialog.picks { width: min(760px, 92vw); }
+
+/* agent access */
+.agents-button { margin-left: auto; }
+dialog.agents { width: min(680px, 92vw); }
+.switch { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.copy-box { margin: 10px 0; }
+.copy-head { justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.copy-box textarea {
+  width: 100%; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 8px; font-family: Consolas, monospace; font-size: 12px;
+}
+.token-row { align-items: center; }
+.token-row button { white-space: nowrap; flex-shrink: 0; }
