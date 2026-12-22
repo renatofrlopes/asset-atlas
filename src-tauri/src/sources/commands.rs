@@ -101,14 +101,21 @@ pub async fn get_catalog(
     lib: String,
     refresh: bool,
 ) -> Result<CatalogView, String> {
-    let lib = parse_lib(&lib)?;
-    let data_dir = app.state::<AppState>().data_dir.clone();
+    load_catalog(&app.state::<AppState>().data_dir, parse_lib(&lib)?, refresh).await
+}
+
+/// The saved catalog, or a freshly fetched one when there is none or `refresh` is set.
+pub async fn load_catalog(
+    data_dir: &Path,
+    lib: LibraryId,
+    refresh: bool,
+) -> Result<CatalogView, String> {
     let now = catalog::now_secs();
-    if let Some(v) = serve_cached(catalog::load(&data_dir, lib).as_ref(), refresh, now) {
+    if let Some(v) = serve_cached(catalog::load(data_dir, lib).as_ref(), refresh, now) {
         return Ok(v);
     }
     let fetched = catalog::fetch(api_http(), lib).await;
-    match catalog::refresh(&data_dir, lib, fetched, now) {
+    match catalog::refresh(data_dir, lib, fetched, now) {
         (Some(c), note) => Ok(CatalogView {
             items: c.items,
             fetched_at: c.fetched_at,
@@ -239,16 +246,27 @@ pub async fn start_free_download(
         Decision::AlreadyComplete => return Ok(FreeStart::AlreadyComplete),
         Decision::Queue => {}
     }
-    let key = queue_key(lib, &id, &plan.resolved_size);
-    let info = JobInfo::free(&key, &item.title, &plan.resolved_size);
-    let (h, i) = (app.clone(), info.clone());
-    if enqueue_job(&app, &info, move |tok| {
-        run_free(h, lib, item, plan, root, i, tok)
-    }) {
+    if queue_free(&app, lib, item, plan, root) {
         Ok(FreeStart::Queued)
     } else {
         Ok(FreeStart::AlreadyQueued)
     }
+}
+
+/// Queues a planned download. False when the same one is already queued.
+pub fn queue_free(
+    app: &AppHandle,
+    lib: LibraryId,
+    item: CatalogItem,
+    plan: DownloadPlan,
+    root: PathBuf,
+) -> bool {
+    let key = queue_key(lib, &item.id, &plan.resolved_size);
+    let info = JobInfo::free(&key, &item.title, &plan.resolved_size);
+    let (h, i) = (app.clone(), info.clone());
+    enqueue_job(app, &info, move |tok| {
+        run_free(h, lib, item, plan, root, i, tok)
+    })
 }
 
 async fn run_free(

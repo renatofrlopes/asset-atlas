@@ -160,6 +160,10 @@ mod tests {
         let r = verify_folder(d.path(), &files, |_, _| {});
         assert_eq!(r.ok, 0);
         assert_eq!(
+            bad_bytes(&r, &files),
+            files.iter().map(|f| f.size).sum::<u64>()
+        );
+        assert_eq!(
             r.bad,
             vec![
                 ("Content/a.bin".to_string(), FileStatus::Missing),
@@ -229,11 +233,37 @@ pub async fn verify_asset(
     asset_id: String,
     engine_version: String,
 ) -> Result<VerifyReport, String> {
-    let state = app.state::<AppState>();
-    let (item, artifact, folder) = resolve_local(&state, &asset_id, &engine_version)?;
+    let (h, id) = (app.clone(), asset_id.clone());
+    let progress = move |done, total| {
+        if done == total || done % 25 == 0 {
+            let _ = h.emit(
+                "verify-progress",
+                serde_json::json!({"assetId": id, "done": done, "total": total}),
+            );
+        }
+    };
+    verify_local(
+        &app.state::<AppState>(),
+        &asset_id,
+        &engine_version,
+        progress,
+    )
+    .await
+    .map(|(report, _)| report)
+}
+
+/// Checks a downloaded asset against Fab's file list. Returns the report and the size of the
+/// bad files.
+pub async fn verify_local(
+    state: &AppState,
+    asset_id: &str,
+    engine_version: &str,
+    progress: impl Fn(usize, usize) + Send + 'static,
+) -> Result<(VerifyReport, u64), String> {
+    let (item, artifact, folder) = resolve_local(state, asset_id, engine_version)?;
     {
         let mut egs = state.egs.lock().await;
-        crate::auth::ensure_session(&state, &mut egs)
+        crate::auth::ensure_session(state, &mut egs)
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -241,24 +271,26 @@ pub async fn verify_asset(
         crate::manifest::fetch_manifest(&state.egs, &artifact, &item.namespace, &item.asset_id)
             .await
             .map_err(|e| e.to_string())?;
-    crate::sizes::record(&state, &artifact, &manifest);
-    let h = app.clone();
-    let id = asset_id.clone();
+    crate::sizes::record(state, &artifact, &manifest);
     tauri::async_runtime::spawn_blocking(move || {
-        let report = verify_folder(&folder, &manifest.files, |done, total| {
-            if done == total || done % 25 == 0 {
-                let _ = h.emit(
-                    "verify-progress",
-                    serde_json::json!({"assetId": id, "done": done, "total": total}),
-                );
-            }
-        });
+        let report = verify_folder(&folder, &manifest.files, progress);
         if report.bad.is_empty() {
             // A fully verified folder is complete, even if an earlier download was interrupted.
             let _ = std::fs::remove_file(folder.join(crate::vault::INCOMPLETE_MARKER));
         }
-        report
+        let bytes = bad_bytes(&report, &manifest.files);
+        (report, bytes)
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// What repairing the report's bad files would fetch again.
+pub fn bad_bytes(report: &VerifyReport, files: &[ManifestFile]) -> u64 {
+    let bad: std::collections::HashSet<&str> = report.bad.iter().map(|(p, _)| p.as_str()).collect();
+    files
+        .iter()
+        .filter(|f| bad.contains(f.path.as_str()))
+        .map(|f| f.size)
+        .sum()
 }

@@ -84,6 +84,11 @@ impl JobBoard {
         b.jobs.get(key).map(|(_, j)| j.clone())
     }
 
+    /// Which run of `key` this is. A job queued again after it ended is a new run.
+    pub fn run(&self, key: &str) -> Option<u64> {
+        self.0.lock().unwrap().jobs.get(key).map(|(n, _)| *n)
+    }
+
     /// Every remembered job, most recently queued first.
     pub fn list(&self) -> Vec<JobSnapshot> {
         let b = self.0.lock().unwrap();

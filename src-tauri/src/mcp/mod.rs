@@ -1,6 +1,8 @@
 //! The MCP server that lets AI agents use the library. It runs inside the app, on this computer
 //! only, and only while the user has it switched on.
+pub mod change;
 pub mod look;
+pub mod plan;
 pub mod tools;
 
 use crate::state::AppState;
@@ -18,14 +20,64 @@ use tokio_util::sync::CancellationToken;
 const DEFAULT_PORT: u16 = 48620;
 const ACCESS_FILE: &str = "mcp.json";
 
-/// Reaches the app's state: through the app handle, or directly in tests.
+/// The app as the tools see it: its state, its queue and its window. Tests stand in for it.
 pub trait Host: Send + Sync + 'static {
     fn app_state(&self) -> &AppState;
+    /// Puts work on the app's queue. False when the same job is already there.
+    fn enqueue(&self, work: plan::Work) -> Result<bool, String>;
+    fn tell(&self, news: News);
+}
+
+/// What the window hears about agents.
+pub enum News {
+    /// Something an agent did, for a short message.
+    Did(String),
+    /// A download waits for the user's answer, or no longer does.
+    Approvals,
+    /// The Fab library was read again.
+    Library,
 }
 
 impl Host for AppHandle {
     fn app_state(&self) -> &AppState {
         self.state::<AppState>().inner()
+    }
+
+    fn enqueue(&self, work: plan::Work) -> Result<bool, String> {
+        use crate::copy::ConflictPolicy::Skip;
+        use plan::Work;
+        match work {
+            Work::Fab(job) => Ok(crate::download::enqueue(self, job)),
+            Work::Free {
+                lib,
+                item,
+                plan,
+                root,
+            } => Ok(crate::sources::commands::queue_free(
+                self, lib, *item, plan, root,
+            )),
+            Work::FabAdd { job, info, project } => {
+                Ok(crate::add::queue_copy(self, *job, info, project, Skip))
+            }
+            Work::FreeAdd { lib, id, project } => {
+                crate::freecopy::queue_free_add(self, lib.key(), &id, &project.path, Skip)
+            }
+        }
+    }
+
+    fn tell(&self, news: News) {
+        use tauri::Emitter;
+        let _ = match news {
+            News::Did(text) => self.emit("agent-activity", text),
+            News::Library => self.emit("library-changed", ()),
+            News::Approvals => {
+                if let Some(w) = self.get_webview_window("main") {
+                    let ask = tauri::UserAttentionType::Informational;
+                    let _ = w.request_user_attention(Some(ask));
+                }
+                self.emit("agent-approvals", ())
+            }
+        };
     }
 }
 
@@ -103,6 +155,7 @@ pub struct Agents {
     /// Why the server isn't running although it's switched on.
     error: std::sync::Mutex<Option<String>>,
     pub(crate) manifests: look::ManifestReads,
+    pub(crate) work: change::AgentWork,
 }
 
 /// Compares without stopping at the first difference, so timing says nothing about the token.
@@ -200,6 +253,7 @@ async fn start(host: Arc<dyn Host>, may_move: bool) -> Result<Running, String> {
 #[serde(rename_all = "camelCase")]
 pub struct AgentsView {
     pub enabled: bool,
+    pub can_change: bool,
     /// Set while the server runs.
     pub url: Option<String>,
     pub token: Option<String>,
@@ -208,8 +262,13 @@ pub struct AgentsView {
 
 impl Agents {
     fn view(&self, state: &AppState, running: Option<&Running>) -> AgentsView {
+        let (enabled, can_change) = {
+            let c = state.config.lock().unwrap();
+            (c.agents_look, c.agents_change)
+        };
         AgentsView {
-            enabled: state.config.lock().unwrap().agents_look,
+            enabled,
+            can_change,
             url: running.map(|r| format!("http://127.0.0.1:{}/mcp", r.access.port)),
             token: running.map(|r| r.access.token.clone()),
             error: self.error.lock().unwrap().clone(),
@@ -265,9 +324,40 @@ pub async fn set_agents(app: AppHandle, enabled: bool) -> Result<AgentsView, Str
         let state = app.app_state();
         let mut cfg = state.config.lock().unwrap();
         cfg.agents_look = enabled;
+        // Switching access on again later must not bring this back unasked.
+        cfg.agents_change &= enabled;
         cfg.save(&state.data_dir).map_err(|e| e.to_string())?;
     }
+    if !enabled {
+        change::drop_waiting(&app);
+    }
     Ok(Agents::restart(Arc::new(app), true).await)
+}
+
+/// Lets agents download and add assets, or stops that. Jobs already running go on.
+#[tauri::command]
+pub async fn set_agents_change(app: AppHandle, allowed: bool) -> Result<AgentsView, String> {
+    {
+        let state = app.app_state();
+        let mut cfg = state.config.lock().unwrap();
+        cfg.agents_change = allowed && cfg.agents_look;
+        cfg.save(&state.data_dir).map_err(|e| e.to_string())?;
+    }
+    if !allowed {
+        change::drop_waiting(&app);
+    }
+    get_agents(app).await
+}
+
+/// Large downloads agents asked for that wait for the user's answer.
+#[tauri::command]
+pub fn get_approvals(app: AppHandle) -> Vec<change::Request> {
+    app.app_state().agents.work.waiting()
+}
+
+#[tauri::command(async)]
+pub fn answer_approval(app: AppHandle, id: String, allow: bool) -> Result<(), String> {
+    change::answer(&app, &id, allow)
 }
 
 /// Replaces the token: every client set up with the old one is shut out.

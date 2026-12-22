@@ -1,4 +1,4 @@
-import { showAgents } from "./agents";
+import { checkApprovals, showAgents } from "./agents";
 import { open } from "@tauri-apps/plugin-dialog";
 import { startUpdateCheck } from "./update";
 import { showFreePicks } from "./fabstore";
@@ -1167,6 +1167,12 @@ async function boot() {
     state.error = msg;
     render();
   });
+  await events.onAgentActivity((text) => toast(text));
+  await events.onApprovals(() => void checkApprovals(toast));
+  await events.onLibraryChanged(() => {
+    if (state.user) void refreshLocalState();
+  });
+  void checkApprovals(toast);
   setFreeAddHandler((lib, item) => void addFreeToProject(lib, item));
   await events.onProgress((p) => {
     // Partial updates (e.g. a crash report with only key/state/message) merge into the row.

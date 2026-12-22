@@ -116,9 +116,16 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 switch it on, and the dialog has the settings to paste into your agent.
 
 Agents can search your Fab library and the free libraries, see an asset's details, picture and files, list
-your projects, check what adding an asset would do, and follow downloads. They can't download, add or
-change anything, search the Fab store, or see your sign-in. What an agent reads goes to whichever AI
-service runs it. Listing the files of a pack you haven't downloaded asks Fab through the unofficial API
+your projects, check what adding an asset would do, and follow downloads. What an agent reads goes to
+whichever AI service runs it.
+
+A second switch lets them download assets, add them to projects in the app's list, refresh the lists, and
+check and repair downloads. Files in a project that differ are never replaced, and a request that downloads
+more than 10 GB (or an unknown amount) asks you first. Their jobs show in the downloads panel, where you can
+cancel them; agents can only cancel their own. They can't delete, buy or claim anything, search the Fab
+store, change settings, or see your sign-in.
+
+Listing the files of a pack you haven't downloaded asks Fab through the unofficial API
 described above, at most 10 times a minute.
 
 ## Where things are stored

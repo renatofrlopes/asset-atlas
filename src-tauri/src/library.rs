@@ -309,9 +309,15 @@ pub async fn get_library(
     if !refresh && let Some(lib) = load_cached_library(&state) {
         return Ok(build_items(&state, &lib));
     }
+    let lib = fetch_library(&state).await?;
+    Ok(build_items(&state, &lib))
+}
+
+/// Reads the whole library from Epic and saves it.
+pub async fn fetch_library(state: &AppState) -> Result<FabLibrary, String> {
     let lib = {
         let mut egs = state.egs.lock().await;
-        let account = crate::auth::ensure_session(&state, &mut egs)
+        let account = crate::auth::ensure_session(state, &mut egs)
             .await
             .map_err(|e| e.to_string())?;
         egs.try_fab_library_items(account)
@@ -319,7 +325,7 @@ pub async fn get_library(
             .map_err(|e| format!("Could not load the Fab library: {e}"))?
     };
     let _ = crate::config::write_json(&state.data_dir, "library.json", &lib);
-    Ok(build_items(&state, &lib))
+    Ok(lib)
 }
 
 /// The cached library with local state, without touching the Epic session (works signed out).
