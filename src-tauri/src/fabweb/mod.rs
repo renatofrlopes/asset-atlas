@@ -177,7 +177,7 @@ pub async fn fab_debug_claim(app: AppHandle, uid: String) -> Result<(u16, String
 
 // ───────────────────────── claim job ─────────────────────────
 
-use crate::download::{JobInfo, emit};
+use crate::download::{JobInfo, emit, enqueue_job};
 use tokio_util::sync::CancellationToken;
 
 /// Seconds between claims, so a long run stays gentle on fab.com.
@@ -230,21 +230,16 @@ pub async fn start_claim(
     };
     let info = JobInfo {
         asset_id: key.clone(),
-        key: key.clone(),
+        key,
         kind: "claim",
         target: None,
         title,
         engine_version: String::new(),
     };
     let (h, i) = (app.clone(), info.clone());
-    let accepted = app
-        .state::<crate::state::AppState>()
-        .downloads
-        .spawn(&key, move |tok| run_claim(h, i, items, query, tok));
-    if accepted {
-        emit(&app, &info, "queued", 0, 0, 0, None);
-    }
-    Ok(accepted)
+    Ok(enqueue_job(&app, &info, move |tok| {
+        run_claim(h, i, items, query, tok)
+    }))
 }
 
 static CLAIM_RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

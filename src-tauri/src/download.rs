@@ -284,6 +284,16 @@ impl DownloadManager {
         F: FnOnce(CancellationToken) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
+        self.spawn_after(asset_id, || (), job)
+    }
+
+    /// Like `spawn`, calling `accepted` once the job is taken and before it can run, so what it
+    /// reports ("queued") never lands after the job's own reports.
+    pub fn spawn_after<F, Fut>(&self, asset_id: &str, accepted: impl FnOnce(), job: F) -> bool
+    where
+        F: FnOnce(CancellationToken) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
         let tok = CancellationToken::new();
         {
             let mut jobs = self.jobs.lock().unwrap();
@@ -292,6 +302,7 @@ impl DownloadManager {
             }
             jobs.insert(asset_id.to_string(), tok.clone());
         }
+        accepted();
         let (sem, jobs, id) = (self.sem.clone(), self.jobs.clone(), asset_id.to_string());
         let on_panic = self.on_panic.clone();
         let debt = self.debt.clone();
@@ -750,6 +761,32 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(10)).await;
         assert_eq!(ran.load(Ordering::SeqCst), 0);
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn accepted_is_called_before_the_job_and_only_when_taken() {
+        let m = DownloadManager::new(2, tokio::runtime::Handle::current());
+        let log = Arc::new(Mutex::new(vec![]));
+        let (a, b) = (log.clone(), log.clone());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        assert!(m.spawn_after(
+            "x",
+            || {
+                // Long enough for the job to get ahead if it had already been started.
+                std::thread::sleep(Duration::from_millis(50));
+                a.lock().unwrap().push("queued")
+            },
+            move |_| async move {
+                b.lock().unwrap().push("ran");
+                let _ = rx.await;
+            },
+        ));
+        assert!(!m.spawn_after("x", || panic!("not taken"), |_| async {}));
+        while log.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(*log.lock().unwrap(), ["queued", "ran"]);
+        let _ = tx.send(());
+    }
 }
 
 // ───────────────────────── HTTP + Tauri integration ─────────────────────────
@@ -986,6 +1023,21 @@ pub fn emit(
     speed: u64,
     message: Option<String>,
 ) {
+    app.state::<AppState>()
+        .jobs
+        .record(crate::jobs::JobSnapshot {
+            key: job.key.clone(),
+            kind: job.kind.into(),
+            target: job.target.clone(),
+            asset_id: job.asset_id.clone(),
+            title: job.title.clone(),
+            engine_version: job.engine_version.clone(),
+            state: state.into(),
+            done_bytes: done,
+            total_bytes: total,
+            bytes_per_sec: speed,
+            message: message.clone(),
+        });
     let _ = app.emit(
         "download-progress",
         Progress {
@@ -1002,6 +1054,20 @@ pub fn emit(
             message,
         },
     );
+}
+
+/// Queues a job under `info`'s key and reports it as queued. False if that key is already
+/// queued or running.
+pub fn enqueue_job<F, Fut>(app: &AppHandle, info: &JobInfo, job: F) -> bool
+where
+    F: FnOnce(CancellationToken) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    app.state::<AppState>().downloads.spawn_after(
+        &info.key,
+        || emit(app, info, "queued", 0, 0, 0, None),
+        job,
+    )
 }
 
 async fn run_download(app: AppHandle, job: DownloadJob, tok: CancellationToken) {
@@ -1086,15 +1152,8 @@ pub async fn ensure_downloaded(
 }
 
 fn enqueue(app: &AppHandle, job: DownloadJob) -> bool {
-    let state = app.state::<AppState>();
-    let (h, j) = (app.clone(), job.clone());
-    let accepted = state
-        .downloads
-        .spawn(&job.asset_id, move |tok| run_download(h, j, tok));
-    if accepted {
-        emit(app, &JobInfo::download(&job), "queued", 0, 0, 0, None);
-    }
-    accepted
+    let (h, info) = (app.clone(), JobInfo::download(&job));
+    enqueue_job(app, &info, move |tok| run_download(h, job, tok))
 }
 
 #[tauri::command]

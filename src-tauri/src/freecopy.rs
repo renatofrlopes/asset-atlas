@@ -277,7 +277,7 @@ pub fn done_message(name: &str, e: Engine, unconverted: usize) -> String {
 
 // ───────────────────────── Tauri commands ─────────────────────────
 
-use crate::download::{Advance, JobInfo, Tracker, emit};
+use crate::download::{Advance, JobInfo, Tracker, emit, enqueue_job};
 use crate::sources::{CatalogItem, catalog, commands as free};
 use crate::state::AppState;
 use serde::Serialize;
@@ -370,7 +370,7 @@ pub async fn start_free_add(
     let p = prepare(&app.state::<AppState>(), &lib, &id, &project_path)?;
     let key = format!("freecopy:{}:{}:{}", p.lib.key(), p.item.id, p.project.dir);
     let info = JobInfo {
-        key: key.clone(),
+        key,
         kind: "freeCopy",
         target: Some(p.project.name.clone()),
         asset_id: p.item.id.clone(),
@@ -378,14 +378,9 @@ pub async fn start_free_add(
         engine_version: p.have.clone().unwrap_or_else(|| p.resolved.clone()),
     };
     let (h, i) = (app.clone(), info.clone());
-    let accepted = app
-        .state::<AppState>()
-        .downloads
-        .spawn(&key, move |tok| run_free_add(h, p, policy, i, tok));
-    if accepted {
-        emit(&app, &info, "queued", 0, 0, 0, None);
-    }
-    Ok(accepted)
+    Ok(enqueue_job(&app, &info, move |tok| {
+        run_free_add(h, p, policy, i, tok)
+    }))
 }
 
 async fn run_free_add(

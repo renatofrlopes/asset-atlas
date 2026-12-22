@@ -1,4 +1,6 @@
 //! Epic login: authorization-code capture and session persistence.
+use crate::error::AppError;
+use egs_api::api::error::EpicAPIError;
 use egs_api::api::types::account::UserData;
 
 pub const LOGIN_URL: &str = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
@@ -37,6 +39,23 @@ pub fn slim_session(u: &UserData) -> String {
 pub fn restore_session(json: &str) -> Option<UserData> {
     let u: UserData = serde_json::from_str(json).ok()?;
     u.refresh_token().is_some().then_some(u)
+}
+
+/// Whether a refresh worked, was refused, or couldn't be asked. `code` is the error code Epic sent.
+fn check_login(res: &Result<bool, EpicAPIError>, code: Option<&str>) -> Result<(), AppError> {
+    match res {
+        Ok(true) => Ok(()),
+        // Nothing was sent: the refresh token is missing or has expired.
+        Ok(false) | Err(EpicAPIError::InvalidCredentials) => Err(AppError::NotLoggedIn),
+        Err(EpicAPIError::APIError(_)) => {
+            let busy = ["throttled", "server_error", "unavailable", "timeout"];
+            match code {
+                Some(c) if !busy.iter().any(|b| c.contains(b)) => Err(AppError::NotLoggedIn),
+                _ => Err(AppError::EpicUnavailable),
+            }
+        }
+        Err(_) => Err(AppError::EpicUnavailable),
+    }
 }
 
 pub trait SessionStore: Send + Sync {
@@ -142,6 +161,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refusal_ends_the_session() {
+        let refused = || Err(EpicAPIError::APIError("no".into()));
+        let code = |c| check_login(&refused(), c);
+        assert_eq!(check_login(&Ok(true), None), Ok(()));
+        assert_eq!(check_login(&Ok(false), None), Err(AppError::NotLoggedIn));
+        assert_eq!(
+            code(Some(
+                "errors.com.epicgames.account.auth_token.invalid_refresh_token"
+            )),
+            Err(AppError::NotLoggedIn)
+        );
+        let kept = Err(AppError::EpicUnavailable);
+        assert_eq!(code(Some("errors.com.epicgames.common.throttled")), kept);
+        assert_eq!(code(Some("errors.com.epicgames.common.server_error")), kept);
+        assert_eq!(code(None), kept);
+        assert_eq!(check_login(&Err(EpicAPIError::Server), None), kept);
+        // A Cloudflare or proxy page instead of JSON.
+        let page = Err(EpicAPIError::DeserializationError("html".into()));
+        assert_eq!(check_login(&page, None), kept);
+    }
+
+    #[test]
     fn extract_code_rejects_null() {
         assert_eq!(
             extract_auth_code(r#"{"redirectUrl":"x","authorizationCode":null}"#),
@@ -213,15 +254,39 @@ pub async fn auth_status(state: State<'_, AppState>) -> Result<Option<String>, S
         return Ok(None);
     };
     egs.set_user_details(saved);
-    if egs.login().await {
-        let u = egs.user_details();
-        persist_session(state.session.as_ref(), &slim_session(&u));
-        Ok(Some(display_name(&u)))
-    } else {
-        state.session.clear();
-        *egs = egs_api::EpicGames::new();
-        Ok(None)
+    match refresh(&state, &mut egs).await {
+        Ok(()) => Ok(Some(display_name(&egs.user_details()))),
+        Err(AppError::NotLoggedIn) => {
+            state.session.clear();
+            Ok(None)
+        }
+        Err(e) => Err(e.to_string()),
     }
+}
+
+/// Refreshes the access token and saves the new refresh token. `NotLoggedIn` only when Epic
+/// says the session is over; `EpicUnavailable` when it couldn't be asked.
+async fn refresh(state: &AppState, egs: &mut egs_api::EpicGames) -> Result<(), AppError> {
+    let res = egs.try_login().await;
+    let refused = matches!(res, Err(EpicAPIError::APIError(_)));
+    let checked = check_login(&res, egs.user_details().error_code.as_deref());
+    match &checked {
+        Ok(()) => {
+            persist_session(state.session.as_ref(), &slim_session(&egs.user_details()));
+        }
+        Err(AppError::NotLoggedIn) => *egs = egs_api::EpicGames::new(),
+        // egs-api keeps an error it was sent and reports it again after a later success, so start
+        // a new client. The sign-in moves over: without a keychain this is its only copy.
+        Err(_) if refused => {
+            let kept = restore_session(&slim_session(&egs.user_details()));
+            *egs = egs_api::EpicGames::new();
+            if let Some(u) = kept {
+                egs.set_user_details(u);
+            }
+        }
+        Err(_) => {}
+    }
+    checked
 }
 
 pub async fn complete_login(app: &AppHandle, code: String) -> Result<String, String> {
@@ -308,14 +373,13 @@ pub async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
 pub async fn ensure_session(
     state: &AppState,
     egs: &mut egs_api::EpicGames,
-) -> Result<String, crate::error::AppError> {
+) -> Result<String, AppError> {
     if !egs.is_logged_in() {
-        if !egs.login().await {
-            return Err(crate::error::AppError::NotLoggedIn);
+        if egs.user_details().refresh_token().is_none() {
+            let saved = state.session.load().and_then(|s| restore_session(&s));
+            egs.set_user_details(saved.ok_or(AppError::NotLoggedIn)?);
         }
-        persist_session(state.session.as_ref(), &slim_session(&egs.user_details()));
+        refresh(state, egs).await?;
     }
-    egs.user_details()
-        .account_id
-        .ok_or(crate::error::AppError::NotLoggedIn)
+    egs.user_details().account_id.ok_or(AppError::NotLoggedIn)
 }

@@ -7,6 +7,7 @@ pub mod error;
 pub mod fabweb;
 pub mod freecopy;
 pub mod index;
+pub mod jobs;
 pub mod library;
 pub mod manifest;
 pub mod normals;
@@ -21,6 +22,16 @@ pub mod verify;
 
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second copy hands over to the running one before doing anything else: two
+        // copies would share one Epic session, one config and the same cache folders.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            use tauri::Manager;
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -32,12 +43,14 @@ pub fn run() {
             app.state::<state::AppState>()
                 .downloads
                 .set_on_panic(move |key| {
+                    const CRASHED: &str = "Internal error (see log). You can retry.";
+                    handle.state::<state::AppState>().jobs.fail(key, CRASHED);
                     let _ = handle.emit(
                         "download-progress",
                         serde_json::json!({
                             "key": key,
                             "state": "failed",
-                            "message": "Internal error (see log). You can retry.",
+                            "message": CRASHED,
                         }),
                     );
                 });

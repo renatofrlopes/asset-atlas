@@ -3,7 +3,7 @@ use super::folder::{self, AssetState};
 use super::{
     CatalogItem, DownloadPlan, LibraryId, SIZES, ambientcg, catalog, fetchfile, polyhaven,
 };
-use crate::download::{Advance, JobInfo, Tracker, emit};
+use crate::download::{Advance, JobInfo, Tracker, emit, enqueue_job};
 use crate::error::AppError;
 use crate::state::AppState;
 use serde::Serialize;
@@ -242,15 +242,13 @@ pub async fn start_free_download(
     let key = queue_key(lib, &id, &plan.resolved_size);
     let info = JobInfo::free(&key, &item.title, &plan.resolved_size);
     let (h, i) = (app.clone(), info.clone());
-    let accepted = app
-        .state::<AppState>()
-        .downloads
-        .spawn(&key, move |tok| run_free(h, lib, item, plan, root, i, tok));
-    if !accepted {
-        return Ok(FreeStart::AlreadyQueued);
+    if enqueue_job(&app, &info, move |tok| {
+        run_free(h, lib, item, plan, root, i, tok)
+    }) {
+        Ok(FreeStart::Queued)
+    } else {
+        Ok(FreeStart::AlreadyQueued)
     }
-    emit(&app, &info, "queued", 0, 0, 0, None);
-    Ok(FreeStart::Queued)
 }
 
 async fn run_free(

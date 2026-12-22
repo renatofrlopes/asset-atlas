@@ -9,6 +9,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub session: Box<dyn SessionStore>,
     pub downloads: crate::download::DownloadManager,
+    /// The latest state of every queue job.
+    pub jobs: crate::jobs::JobBoard,
     pub chunk_src: std::sync::Arc<dyn crate::download::ChunkSource>,
     pub chunk_sem: std::sync::Arc<tokio::sync::Semaphore>,
     pub index_lock: std::sync::Mutex<()>,
@@ -37,6 +39,7 @@ impl AppState {
                 max,
                 tauri::async_runtime::handle().inner().clone(),
             ),
+            jobs: Default::default(),
             chunk_src: std::sync::Arc::new(crate::download::HttpChunkSource::new()),
             chunk_sem: std::sync::Arc::new(tokio::sync::Semaphore::new(
                 crate::download::CHUNK_CONCURRENCY,
