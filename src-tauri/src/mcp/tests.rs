@@ -282,6 +282,13 @@ async fn files_need_a_sign_in_when_not_downloaded() {
     assert!(e.contains("Not signed in"), "{e}");
 }
 
+/// A project's path as the app lists it: temp folders are often behind a link (macOS) or a
+/// short name (Windows).
+fn shown_path(h: &TestHost, sub: &str) -> String {
+    let p = crate::projects::project_at_any(&h.dir.path().join(sub), None);
+    p.unwrap().path
+}
+
 fn asset_ref(source: Source, id: &str, version: Option<&str>) -> AssetRef {
     AssetRef {
         source,
@@ -293,8 +300,7 @@ fn asset_ref(source: Source, id: &str, version: Option<&str>) -> AssetRef {
 #[tokio::test]
 async fn preview_reports_each_asset() {
     let h = host();
-    let path = h.dir.path().join("proj/Game.uproject");
-    let path = path.to_str().unwrap();
+    let path = &shown_path(&h, "proj/Game.uproject");
     let project = look::listed_project(&h.state, path).unwrap();
     let args = PreviewArgs {
         project_path: path.into(),
@@ -328,9 +334,9 @@ async fn preview_reports_each_asset() {
 fn only_listed_projects_are_accepted() {
     let h = host();
     // A real project, but not one in the app's list.
-    let other = h.dir.path().join("other/Other.uproject");
-    assert!(crate::add::project_for(other.to_str().unwrap()).is_ok());
-    let e = look::listed_project(&h.state, other.to_str().unwrap()).unwrap_err();
+    let other = shown_path(&h, "other/Other.uproject");
+    assert!(crate::add::project_for(&other).is_ok());
+    let e = look::listed_project(&h.state, &other).unwrap_err();
     assert!(e.contains("list_projects"), "{e}");
 }
 
