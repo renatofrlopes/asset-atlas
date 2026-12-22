@@ -113,7 +113,25 @@ untested so far). Linux has no Epic launcher, so pick your VaultCache folder wit
 
 **Agents** (top right) lets AI agents on your computer use your library over
 [MCP](https://modelcontextprotocol.io), for example next to an Unreal MCP server. It's off until you
-switch it on, and the dialog has the settings to paste into your agent.
+switch it on.
+
+To connect an agent, open **Agents**, switch it on and copy the settings shown there:
+
+| Agent | Where the settings go |
+| --- | --- |
+| Claude Code | run the **Claude Code command** from the dialog |
+| Claude Desktop | **Settings > Developer > Edit Config**, then restart it |
+| Codex | run the same command with `codex mcp add asset-atlas` instead of `claude mcp add --scope user asset-atlas` |
+| VS Code | `.vscode/mcp.json`, with `servers` instead of `mcpServers` |
+| Others | their MCP settings file; most take the text from the dialog as it is |
+
+The agent opens Asset Atlas when it needs it. If you close the app while an agent is using it, it stays closed
+until you open it again. If you move the app (or its AppImage), copy the settings again. **Connect by address**
+is for agents that only take a web address; Asset Atlas has to be open for those.
+
+If the Windows version of Claude Desktop doesn't show Asset Atlas after a restart, it may be reading another
+settings file than the one **Edit Config** opens. Use
+`%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json` instead.
 
 Agents can search your Fab library and the free libraries, see an asset's details, picture and files, list
 your projects, check what adding an asset would do, and follow downloads. What an agent reads goes to

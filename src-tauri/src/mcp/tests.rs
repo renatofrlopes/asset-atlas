@@ -858,3 +858,119 @@ fn the_token_file_is_private() {
     assert_eq!(mode.mode() & 0o777, 0o600);
     assert_eq!(Access::load(d.path()).unwrap(), a);
 }
+
+// ───────────── the bridge ─────────────
+
+use bridge::Bridge;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn bridge_to(h: &TestHost, starts: &Arc<AtomicUsize>) -> Bridge {
+    h.state
+        .config
+        .lock()
+        .unwrap()
+        .save(&h.state.data_dir)
+        .unwrap();
+    let n = starts.clone();
+    let start = move || {
+        n.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    Bridge::new(h.state.data_dir.clone(), Box::new(start)).unwrap()
+}
+
+#[tokio::test]
+async fn the_bridge_passes_calls_on() {
+    let (h, _) = switched_on().await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let b = bridge_to(&h, &starts);
+    let args = json!({"query": "junk"}).as_object().cloned();
+    let r = b.call("search_assets", args).await.unwrap().unwrap();
+    assert_eq!(r.structured_content.unwrap()["assets"][0]["id"], "cars");
+    // The app's own refusals come through as they are.
+    let args = json!({"assets": [{"source": "fab", "id": "stop"}]});
+    let r = b.call("download_assets", args.as_object().cloned()).await;
+    assert_eq!(r.unwrap().unwrap().is_error, Some(true));
+    assert!(b.call("no_such_tool", None).await.unwrap().is_err());
+
+    // A new token is picked up without setting the agent up again.
+    let mut access = Access::load(&h.state.data_dir).unwrap();
+    access.token = new_token().unwrap();
+    access.save(&h.state.data_dir).unwrap();
+    Agents::restart(h.clone(), false).await;
+    b.call("get_status", None).await.unwrap().unwrap();
+
+    // Closed while the agent works: it stays closed.
+    let r = h.state.agents.running.lock().await.take().unwrap();
+    r.stop().await;
+    let e = b.call("get_status", None).await.unwrap_err();
+    assert!(e.contains("was closed"), "{e}");
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_bridge_starts_the_app_once() {
+    let (h, _) = switched_on().await;
+    let r = h.state.agents.running.lock().await.take().unwrap();
+    r.stop().await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let b = bridge_to(&h, &starts);
+    let app = async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Agents::restart(h.clone(), false).await;
+    };
+    let (x, y, _) = tokio::join!(
+        b.call("get_status", None),
+        b.call("list_projects", None),
+        app
+    );
+    x.unwrap().unwrap();
+    y.unwrap().unwrap();
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_bridge_leaves_the_app_alone_when_switched_off() {
+    let h = host();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let e = bridge_to(&h, &starts)
+        .call("get_status", None)
+        .await
+        .unwrap_err();
+    assert!(e.contains("switched off"), "{e}");
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+}
+
+/// A client on a pipe, as an agent would talk to the bridge.
+#[tokio::test]
+async fn the_bridge_shows_its_tools_without_the_app() {
+    use rmcp::ServiceExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let h = host();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let b = bridge_to(&h, &starts);
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    tokio::spawn(async move { b.serve(theirs).await.unwrap().waiting().await });
+    let (r, mut w) = tokio::io::split(ours);
+    let mut lines = BufReader::new(r).lines();
+    for m in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "t", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    ] {
+        w.write_all(format!("{m}\n").as_bytes()).await.unwrap();
+    }
+    let mut next = async || -> Value {
+        serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap()
+    };
+    assert_eq!(next().await["result"]["serverInfo"]["name"], "asset-atlas");
+    assert_eq!(
+        next().await["result"]["tools"].as_array().unwrap().len(),
+        13
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+}
