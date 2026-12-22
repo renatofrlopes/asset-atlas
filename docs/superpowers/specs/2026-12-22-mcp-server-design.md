@@ -89,8 +89,7 @@ Fab assets (`.uasset` files) and, with `project_path`, the files to import for f
 4. **Bridge and setup:** stdio bridge, client setup text, README.
 5. **End to end** with a real Unreal project and the Unreal MCP server.
 
-## Open points
+## Importing free assets
 
-- What the Unreal MCP server offers for importing free assets' textures and models. Third-party ones have
-  import tools; Epic's own (5.8, experimental) still has to be checked in a running editor (phase 5). Until
-  then agents get plain file paths, which don't depend on it.
+Agents get plain file paths, so any Unreal MCP server that imports from a path works. Epic's own (checked in
+5.9, experimental) does: it has `ImportFile` tools for static meshes and textures. See the phase 5 plan.

@@ -143,6 +143,21 @@ more than 10 GB (or an unknown amount) asks you first. Their jobs show in the do
 cancel them; agents can only cancel their own. They can't delete, buy or claim anything, search the Fab
 store, change settings, or see your sign-in.
 
+**With Unreal's own MCP server.** Unreal Engine 5.9 comes with one (the experimental **Unreal MCP** plugin), and
+an agent connected to both can do the whole job: find an asset, add it to your project, import it and place it in
+a level. To start it, turn on auto-start in the editor's settings under **Model Context Protocol**, or run
+`ModelContextProtocol.StartServer` in the editor's console. It listens on `http://127.0.0.1:8000/mcp` unless you
+change the port.
+
+- Fab packs need no import. They show up under `/Game/...` once they're added.
+- Free models and textures are plain files, which the agent imports with the server's `ImportFile` tools for static
+  meshes and textures. If the editor offers to import them too, decline and let the agent do it.
+- Importing a model can leave out some of its textures, colour and transparency for example. Ask the agent to check
+  the materials and connect what's missing.
+- Normal maps are already converted for Unreal, even when the file name still says `gl`.
+
+Other Unreal MCP servers work too if they can import textures and models from a file path.
+
 Listing the files of a pack you haven't downloaded asks Fab through the unofficial API
 described above, at most 10 times a minute.
 
