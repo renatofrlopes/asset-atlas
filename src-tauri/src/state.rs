@@ -23,18 +23,24 @@ pub struct AppState {
     /// The last claim runs' reports, by queue key.
     pub claim_reports:
         std::sync::Mutex<std::collections::HashMap<String, crate::fabweb::claim::ReportView>>,
+    /// The MCP server for AI agents.
+    pub agents: crate::mcp::Agents,
 }
 
 impl AppState {
     pub fn new() -> Self {
-        let data_dir = app_data_dir();
+        Self::with(app_data_dir(), Box::new(KeyringStore))
+    }
+
+    /// State kept in `data_dir`, with the sign-in in `session`.
+    pub fn with(data_dir: PathBuf, session: Box<dyn SessionStore>) -> Self {
         let config = Config::load(&data_dir);
         let max = config.max_concurrent_assets.clamp(1, 8) as usize;
         AppState {
             egs: tokio::sync::Mutex::new(egs_api::EpicGames::new()),
             config: std::sync::Mutex::new(config),
             data_dir,
-            session: Box::new(KeyringStore),
+            session,
             downloads: crate::download::DownloadManager::new(
                 max,
                 tauri::async_runtime::handle().inner().clone(),
@@ -49,6 +55,7 @@ impl AppState {
             search_corpus: std::sync::Mutex::new(None),
             fab: tokio::sync::Mutex::new(None),
             claim_reports: Default::default(),
+            agents: Default::default(),
         }
     }
 }

@@ -10,6 +10,7 @@ pub mod index;
 pub mod jobs;
 pub mod library;
 pub mod manifest;
+pub mod mcp;
 pub mod normals;
 pub mod platform;
 pub mod projects;
@@ -54,6 +55,7 @@ pub fn run() {
                         }),
                     );
                 });
+            mcp::start_if_enabled(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -100,6 +102,9 @@ pub fn run() {
             sources::commands::get_last_tab,
             sources::commands::set_last_tab,
             sources::commands::start_free_download,
+            mcp::get_agents,
+            mcp::set_agents,
+            mcp::new_agent_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

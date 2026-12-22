@@ -288,6 +288,11 @@ use tauri::State;
 
 #[tauri::command(async)]
 pub fn list_projects(state: State<'_, AppState>) -> Vec<UeProject> {
+    listed(&state)
+}
+
+/// Every project in the app's list: the ones found, and the ones the user added.
+pub fn listed(state: &AppState) -> Vec<UeProject> {
     let extra = state.config.lock().unwrap().extra_projects.clone();
     EpicRoots::current()
         .map(|r| discover(&r, &EngineLists::current(), &extra))

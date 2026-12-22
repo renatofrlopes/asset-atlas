@@ -237,7 +237,7 @@ pub fn build_corpus(data_dir: &Path) -> Vec<Doc> {
 }
 
 /// The memoized corpus, rebuilt when any cache file changed.
-fn corpus(state: &AppState) -> Arc<Vec<Doc>> {
+pub fn corpus(state: &AppState) -> Arc<Vec<Doc>> {
     let key = corpus_key(&state.data_dir);
     let mut memo = state.search_corpus.lock().unwrap();
     if let Some((k, docs)) = memo.as_ref()

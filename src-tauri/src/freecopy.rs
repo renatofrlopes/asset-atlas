@@ -336,7 +336,17 @@ pub async fn check_free_add(
     id: String,
     project_path: String,
 ) -> Result<FreeAddCheck, String> {
-    let p = prepare(&app.state::<AppState>(), &lib, &id, &project_path)?;
+    check_free(&app.state::<AppState>(), &lib, &id, &project_path).await
+}
+
+/// What adding a free asset to the project would do. Changes nothing.
+pub async fn check_free(
+    state: &AppState,
+    lib: &str,
+    id: &str,
+    project_path: &str,
+) -> Result<FreeAddCheck, String> {
+    let p = prepare(state, lib, id, project_path)?;
     let Some(size) = p.have.clone() else {
         return Ok(FreeAddCheck {
             size: p.resolved,

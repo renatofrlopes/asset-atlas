@@ -198,7 +198,18 @@ export interface AssetState {
 
 export type FreeStart = "queued" | "alreadyComplete" | "alreadyQueued" | "noFolder";
 
+/** Agent access (the MCP server); `url` and `token` are set while it runs. */
+export interface AgentsView {
+  enabled: boolean;
+  url: string | null;
+  token: string | null;
+  error: string | null;
+}
+
 export const api = {
+  getAgents: () => invoke<AgentsView>("get_agents"),
+  setAgents: (enabled: boolean) => invoke<AgentsView>("set_agents", { enabled }),
+  newAgentToken: () => invoke<AgentsView>("new_agent_token"),
   authStatus: () => invoke<string | null>("auth_status"),
   openLoginWindow: () => invoke<void>("open_login_window"),
   submitAuthCode: (code: string) => invoke<string>("submit_auth_code", { code }),

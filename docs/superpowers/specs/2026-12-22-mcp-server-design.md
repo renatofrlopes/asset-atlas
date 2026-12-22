@@ -29,6 +29,9 @@ The server runs **inside the app**: streamable HTTP on `127.0.0.1` with a bearer
 (the official Rust SDK). A small `asset-atlas-mcp` program bridges stdio for clients that only launch
 commands.
 
+The server keeps no MCP sessions, so clients carry on after the app restarts. Port and token are in
+`mcp.json` in the settings folder, readable only by the user; the bridge reads them there.
+
 A separate headless server was rejected. It would hold its own Epic session (refresh tokens rotate, so
 two holders can sign each other out), its own queue, and its own asset locks (which only work within one
 process, so both could write one cache folder).
@@ -44,7 +47,7 @@ process, so both could write one cache folder).
 | `list_asset_files` | A Fab pack's files, before downloading it | `manifest::fetch_manifest` |
 | `list_projects` | Unreal, Unity and Godot projects | `projects::list_projects` |
 | `preview_add` | Version warning, download needed, conflicts | `check_add_to_project`, `check_free_add` |
-| `get_jobs` | Job states; can wait up to 60 s for one to end | `jobs::JobBoard` |
+| `get_jobs` | Job states; can wait up to 45 s for one to end (clients commonly give up at 60 s) | `jobs::JobBoard` |
 | **Change** | | |
 | `refresh_library` | Reload the Fab library and catalogs | `get_library`, `get_catalog` |
 | `download_asset` | Queue a download | `start_downloads`, `start_free_download` |
