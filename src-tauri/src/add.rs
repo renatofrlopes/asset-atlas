@@ -167,7 +167,7 @@ mod tests {
 use crate::copy::{
     ConflictPolicy, VersionCheck, check_versions, copy_files, plan_copy, version_warning,
 };
-use crate::download::{DownloadJob, JobInfo, Tracker, emit, ensure_downloaded};
+use crate::download::{DownloadJob, JobInfo, Tracker, emit, enqueue_job, ensure_downloaded};
 use crate::error::AppError;
 use crate::projects::UeProject;
 use crate::state::AppState;
@@ -403,12 +403,7 @@ pub fn start_add_to_project(
     let mut rejected = Vec::new();
     for (job, info) in prepare_copies(&items, &asset_ids, &preferred, &project)? {
         let (h, i, p) = (app.clone(), info.clone(), project.clone());
-        if state
-            .downloads
-            .spawn(&info.key, move |tok| run_copy(h, job, i, p, policy, tok))
-        {
-            emit(&app, &info, "queued", 0, 0, 0, None);
-        } else {
+        if !enqueue_job(&app, &info, move |tok| run_copy(h, job, i, p, policy, tok)) {
             rejected.push(info.asset_id);
         }
     }

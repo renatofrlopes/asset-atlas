@@ -36,6 +36,8 @@ const state = {
   vault: null as string | null,
   loading: false,
   error: null as string | null,
+  /** Epic couldn't be reached at start; the saved sign-in is kept. */
+  canRetry: false,
   sizes: new Map<string, SizeInfo | "loading" | "error">(),
 };
 
@@ -626,8 +628,23 @@ function renderLogin() {
         el("div", { className: "row" }, codeInput, submit),
       ),
       err,
+      state.canRetry ? el("button", { textContent: "Try again", onclick: () => void checkSession() }) : "",
     ),
   );
+}
+
+/** Restores the saved Epic session; when Epic can't be reached the login page offers a retry. */
+async function checkSession() {
+  state.error = null;
+  state.canRetry = false;
+  try {
+    state.user = await api.authStatus();
+  } catch (e) {
+    state.error = String(e);
+    state.canRetry = true;
+  }
+  if (state.user) await startMain();
+  else render();
 }
 
 let tableHost: HTMLElement;
@@ -1119,6 +1136,7 @@ async function startMain() {
 async function boot() {
   await events.onAuthChanged(async (name) => {
     state.user = name;
+    state.canRetry = false;
     if (name) await startMain();
     else {
       mainStarted = false;
@@ -1171,13 +1189,7 @@ async function boot() {
   renderTabs();
   if (currentTab !== "fab") showView();
   else view.replaceChildren(el("p", { className: "empty", textContent: "Checking your Epic session…" }));
-  try {
-    state.user = await api.authStatus();
-  } catch (e) {
-    state.error = String(e);
-  }
-  if (state.user) await startMain();
-  else render();
+  await checkSession();
 }
 
 boot();
