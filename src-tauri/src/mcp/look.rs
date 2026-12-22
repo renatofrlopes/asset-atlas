@@ -597,8 +597,15 @@ pub struct FilesResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_offset: Option<usize>,
     pub files: Vec<PackFile>,
+    /// What to know before importing free assets' files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_note: Option<&'static str>,
     pub note: &'static str,
 }
+
+const CONVERTED: &str = "Normal maps in a project already match its engine, also where the file name says \
+the other style (nor_gl, nor_dx): don't convert them or flip their green channel. The only exceptions are \
+maps the job's message said couldn't be converted.";
 
 /// `Content/Cars/Bus.uasset` is `/Game/Cars/Bus` in the project it's added to.
 pub fn game_path(path: &str) -> Option<String> {
@@ -669,9 +676,12 @@ pub async fn files(state: &AppState, a: &FilesArgs) -> Result<FilesResult, Strin
 /// A free asset's files: in a project it was added to, or in the download folder.
 fn free_files(state: &AppState, lib: LibraryId, a: &FilesArgs) -> Result<FilesResult, String> {
     let item = free_item(state, lib, &a.id)?;
+    let mut wanted = None;
     let dir = match &a.project_path {
         Some(p) => {
-            crate::freecopy::dest_dir(&super::plan::listed_project(state, p)?, lib, &item.id)
+            let project = super::plan::listed_project(state, p)?;
+            wanted = Some(crate::freecopy::wanted(project.engine));
+            crate::freecopy::dest_dir(&project, lib, &item.id)
         }
         None => {
             let sizes = free_states(state, lib).remove(&item.id).unwrap_or_default();
@@ -688,7 +698,15 @@ fn free_files(state: &AppState, lib: LibraryId, a: &FilesArgs) -> Result<FilesRe
     };
     let all =
         files_in(&dir).ok_or_else(|| format!("{} isn't in {}.", item.title, dir.display()))?;
-    Ok(file_page(a, item.title, None, Some(dir), &all))
+    let mut r = file_page(a, item.title, None, Some(dir), &all);
+    let misleading = |f: &PackFile| {
+        let style = crate::freecopy::style_of(f.path.rsplit('/').next().unwrap_or(&f.path));
+        style.is_some() && style != wanted
+    };
+    if wanted.is_some() && r.files.iter().any(misleading) {
+        r.import_note = Some(CONVERTED);
+    }
+    Ok(r)
 }
 
 fn file_page(
@@ -721,6 +739,7 @@ fn file_page(
                 game_path: game_path(p),
             })
             .collect(),
+        import_note: None,
         note: UNTRUSTED,
     }
 }
@@ -732,6 +751,9 @@ fn file_page(
 pub struct JobView {
     #[serde(flatten)]
     pub job: JobSnapshot,
+    /// Free assets: the texture size, e.g. "2K".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
     /// An agent started it, so cancel_job works on it.
     pub started_by_agent: bool,
 }
@@ -753,8 +775,11 @@ const MAX_JOBS: usize = 50;
 
 fn jobs_now(state: &AppState, keys: &[String]) -> JobsResult {
     let work = &state.agents.work;
-    let view = |job: JobSnapshot| JobView {
+    let view = |mut job: JobSnapshot| JobView {
         started_by_agent: work.started(&state.jobs, &job.key),
+        // The queue keeps a free asset's size in the engine version's place.
+        size: matches!(job.kind.as_str(), "free" | "freeCopy")
+            .then(|| std::mem::take(&mut job.engine_version)),
         job,
     };
     if keys.is_empty() {

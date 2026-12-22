@@ -16,6 +16,8 @@ pub struct JobSnapshot {
     pub target: Option<String>,
     pub asset_id: String,
     pub title: String,
+    /// The texture size for free assets; empty when agents get that as `size`.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub engine_version: String,
     pub state: String,
     pub done_bytes: u64,

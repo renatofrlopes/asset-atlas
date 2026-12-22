@@ -458,6 +458,28 @@ async fn waiting_for_jobs_ends_when_one_does() {
     );
 }
 
+#[tokio::test]
+async fn free_jobs_give_a_size_and_not_an_engine_version() {
+    let h = host();
+    for (key, kind, version) in [
+        ("f", "free", "2K"),
+        ("a", "freeCopy", "4K"),
+        ("u", "copy", "5.8"),
+    ] {
+        let mut j = job(key, "done");
+        (j.kind, j.engine_version) = (kind.into(), version.into());
+        h.state.jobs.record(j);
+    }
+    let shown = async |key: &str| {
+        let r = look::jobs(&h.state, &[key.to_string()], Duration::ZERO).await;
+        let j = serde_json::to_value(&r).unwrap()["jobs"][0].clone();
+        (j["size"].clone(), j["engineVersion"].clone())
+    };
+    assert_eq!(shown("f").await, (json!("2K"), Value::Null));
+    assert_eq!(shown("a").await, (json!("4K"), Value::Null));
+    assert_eq!(shown("u").await, (Value::Null, json!("5.8")));
+}
+
 // ───────────── changes ─────────────
 
 const GB: u64 = 1024 * 1024 * 1024;
@@ -667,6 +689,35 @@ async fn free_files_are_listed_from_disk_and_project() {
     std::fs::write(dest.join("diff.png"), "x").unwrap();
     let r = look::files(&h.state, &args(Some(p.path))).await.unwrap();
     assert_eq!((r.total, r.folder), (1, Some(dest.display().to_string())));
+}
+
+/// Unreal wants DirectX normals. A model's maps are converted but keep their `gl` names, because
+/// the model refers to them; an agent going by the name would convert them back.
+#[tokio::test]
+async fn converted_normal_maps_with_the_other_name_are_pointed_out() {
+    let h = open_host(1);
+    let p = game(&h);
+    let dest = crate::freecopy::dest_dir(&p, LibraryId::PolyHaven, "brick_wall");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("wall_nor_dx.png"), "x").unwrap();
+    let hint = async |project_path, contains: Option<&str>| {
+        let a = FilesArgs {
+            id: "brick_wall".into(),
+            source: Some(Source::Polyhaven),
+            project_path,
+            contains: contains.map(Into::into),
+            ..Default::default()
+        };
+        let r = look::files(&h.state, &a).await.unwrap();
+        serde_json::to_value(&r).unwrap()["importNote"].clone()
+    };
+    let project = || Some(p.path.clone());
+    assert_eq!(hint(project(), None).await, Value::Null, "right name");
+    std::fs::write(dest.join("wall_nor_gl.png"), "x").unwrap();
+    let note = hint(project(), None).await;
+    assert!(note.as_str().unwrap().contains("don't convert"), "{note}");
+    assert_eq!(hint(project(), Some("dx")).await, Value::Null, "not listed");
+    assert_eq!(hint(None, None).await, Value::Null, "originals");
 }
 
 #[tokio::test]
