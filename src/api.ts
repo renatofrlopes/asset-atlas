@@ -203,6 +203,8 @@ export interface AgentsView {
   enabled: boolean;
   /** They may also download and add assets. */
   canChange: boolean;
+  /** The program agents run, with `--mcp`. Null when it wouldn't stay valid. */
+  command: string | null;
   url: string | null;
   token: string | null;
   error: string | null;

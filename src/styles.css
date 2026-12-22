@@ -188,6 +188,7 @@ dialog.picks { width: min(760px, 92vw); }
 /* agent access */
 .agents-button { margin-left: auto; }
 dialog.agents { width: min(680px, 92vw); }
+dialog.agents summary { cursor: pointer; margin: 10px 0; }
 .switch { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
 .copy-box { margin: 10px 0; }
 .copy-head { justify-content: space-between; align-items: center; margin-bottom: 4px; }

@@ -451,14 +451,23 @@ impl Tools {
     }
 }
 
+/// How the server introduces itself, here and through the bridge.
+pub fn info() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        .with_server_info(Implementation::new(
+            "asset-atlas",
+            env!("CARGO_PKG_VERSION"),
+        ))
+        .with_instructions(INSTRUCTIONS)
+}
+
+pub fn list() -> Vec<rmcp::model::Tool> {
+    Tools::tool_router().list_all()
+}
+
 #[tool_handler]
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "asset-atlas",
-                env!("CARGO_PKG_VERSION"),
-            ))
-            .with_instructions(INSTRUCTIONS)
+        info()
     }
 }

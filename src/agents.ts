@@ -13,15 +13,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** The entry most MCP clients take in their settings file. */
-const clientConfig = (v: AgentsView) =>
-  JSON.stringify(
-    { mcpServers: { "asset-atlas": { type: "http", url: v.url, headers: { Authorization: `Bearer ${v.token}` } } } },
-    null,
-    2,
-  );
+const settings = (server: object) => JSON.stringify({ mcpServers: { "asset-atlas": server } }, null, 2);
 
-const claudeCommand = (v: AgentsView) =>
-  `claude mcp add --transport http asset-atlas ${v.url} --header "Authorization: Bearer ${v.token}"`;
+/** Agents run the app itself as a command; it reads the address and token on its own. */
+const commandSettings = (command: string) => settings({ command, args: ["--mcp"] });
+const commandForClaude = (command: string) => `claude mcp add --scope user asset-atlas -- "${command}" --mcp`;
+
+const addressSettings = (v: AgentsView) =>
+  settings({ type: "http", url: v.url, headers: { Authorization: `Bearer ${v.token}` } });
+const addressForClaude = (v: AgentsView) =>
+  `claude mcp add --scope user --transport http asset-atlas ${v.url} --header "Authorization: Bearer ${v.token}"`;
 
 /** Text to copy: read-only, with a Copy button. */
 function copyBox(label: string, text: string, rows: number) {
@@ -58,11 +59,12 @@ export async function showAgents(changed: (on: boolean) => void) {
       draw(await work());
     } catch (e) {
       const now = await api.getAgents().catch(() => null);
-      draw({ enabled: false, canChange: false, url: null, token: null, ...now, error: String(e) });
+      draw({ enabled: false, canChange: false, command: null, url: null, token: null, ...now, error: String(e) });
     }
   };
 
   const draw = (v: AgentsView) => {
+    const wasOpen = body.querySelector("details")?.open ?? false;
     changed(v.url !== null);
     const box = el("input", { type: "checkbox", checked: v.enabled });
     box.onchange = () => void run(() => api.setAgents(box.checked));
@@ -92,20 +94,34 @@ export async function showAgents(changed: (on: boolean) => void) {
     if (v.url) {
       const fresh = el("button", { textContent: "New token" });
       fresh.onclick = () => void run(api.newAgentToken);
-      parts.push(
-        el("p", { textContent: "To connect an agent, add this to its MCP settings. Asset Atlas has to be open." }),
-        copyBox("MCP settings", clientConfig(v), 13),
-        copyBox("Claude Code command", claudeCommand(v), 3),
+      const byAddress = [
+        copyBox("MCP settings", addressSettings(v), 11),
+        copyBox("Claude Code command", addressForClaude(v), 3),
         el(
           "div",
           { className: "row token-row" },
           fresh,
           el("span", {
             className: "hint",
-            textContent: "The token is a password for your library. A new one disconnects every agent set up so far.",
+            textContent: "The token is a password for your library. A new one disconnects every agent that uses the old one.",
           }),
         ),
-      );
+      ];
+      if (v.command) {
+        parts.push(
+          el("p", {
+            textContent: "To connect an agent, add this to its MCP settings. The agent opens Asset Atlas when it needs it.",
+          }),
+          copyBox("MCP settings", commandSettings(v.command), 11),
+          copyBox("Claude Code command", commandForClaude(v.command), 2),
+          el("details", { open: wasOpen }, el("summary", { textContent: "Connect by address instead" }), ...byAddress),
+        );
+      } else {
+        parts.push(
+          el("p", { textContent: "To connect an agent, add this to its MCP settings. Asset Atlas has to be open." }),
+          ...byAddress,
+        );
+      }
     }
     body.replaceChildren(...parts);
   };

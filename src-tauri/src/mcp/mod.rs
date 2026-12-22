@@ -1,5 +1,6 @@
 //! The MCP server that lets AI agents use the library. It runs inside the app, on this computer
 //! only, and only while the user has it switched on.
+pub mod bridge;
 pub mod change;
 pub mod look;
 pub mod plan;
@@ -96,13 +97,20 @@ fn new_token() -> Result<String, String> {
 }
 
 impl Access {
-    /// The saved access, or a new one (not saved yet).
-    fn load(dir: &Path) -> Result<Access, String> {
-        let saved = std::fs::read_to_string(dir.join(ACCESS_FILE))
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/mcp", self.port)
+    }
+
+    fn saved(dir: &Path) -> Option<Access> {
+        std::fs::read_to_string(dir.join(ACCESS_FILE))
             .ok()
             .and_then(|s| serde_json::from_str::<Access>(&s).ok())
-            .filter(|a| a.port != 0 && !a.token.is_empty());
-        match saved {
+            .filter(|a| a.port != 0 && !a.token.is_empty())
+    }
+
+    /// The saved access, or a new one (not saved yet).
+    fn load(dir: &Path) -> Result<Access, String> {
+        match Access::saved(dir) {
             Some(a) => Ok(a),
             None => Ok(Access {
                 port: DEFAULT_PORT,
@@ -254,6 +262,8 @@ async fn start(host: Arc<dyn Host>, may_move: bool) -> Result<Running, String> {
 pub struct AgentsView {
     pub enabled: bool,
     pub can_change: bool,
+    /// The program agents run, with `--mcp`. None when it wouldn't stay valid.
+    pub command: Option<std::path::PathBuf>,
     /// Set while the server runs.
     pub url: Option<String>,
     pub token: Option<String>,
@@ -269,7 +279,8 @@ impl Agents {
         AgentsView {
             enabled,
             can_change,
-            url: running.map(|r| format!("http://127.0.0.1:{}/mcp", r.access.port)),
+            command: bridge::command(),
+            url: running.map(|r| r.access.url()),
             token: running.map(|r| r.access.token.clone()),
             error: self.error.lock().unwrap().clone(),
         }

@@ -26,8 +26,9 @@ project files, deleting anything, buying.
 ## Approach
 
 The server runs **inside the app**: streamable HTTP on `127.0.0.1` with a bearer token, using `rmcp`
-(the official Rust SDK). A small `asset-atlas-mcp` program bridges stdio for clients that only launch
-commands.
+(the official Rust SDK). Started with `--mcp`, the app's program is instead a small bridge for clients that
+launch a command: it speaks MCP over stdin and stdout and passes calls on to the running app. Being the same
+program, it needs no installer changes, always matches the app, and works from an AppImage.
 
 The server keeps no MCP sessions, so clients carry on after the app restarts. Port and token are in
 `mcp.json` in the settings folder, readable only by the user; the bridge reads them there.
@@ -35,6 +36,10 @@ The server keeps no MCP sessions, so clients carry on after the app restarts. Po
 A separate headless server was rejected. It would hold its own Epic session (refresh tokens rotate, so
 two holders can sign each other out), its own queue, and its own asset locks (which only work within one
 process, so both could write one cache folder).
+
+The bridge describes the tools itself, so an agent starting up doesn't open the app. The first call that
+needs the app opens it. It isn't opened when agent access is off, or within 10 minutes of its last answer:
+then the user closed it.
 
 ## Tools
 
@@ -81,11 +86,11 @@ Fab assets (`.uasset` files) and, with `project_path`, the files to import for f
 1. **Groundwork:** job board, one running copy, keep the session when Epic can't be reached.
 2. **Look tools:** server, token, settings switch, read-only tools.
 3. **Change tools:** the rest, with the limits and approval above.
-4. **Bridge and setup:** stdio bridge in every installer, client setup text, README.
+4. **Bridge and setup:** stdio bridge, client setup text, README.
 5. **End to end** with a real Unreal project and the Unreal MCP server.
 
 ## Open points
 
-- What the Unreal MCP server offers for importing free assets' textures and models. Check before
-  settling the README's advice on them (phase 4). Until then agents get plain file paths, which don't
-  depend on it.
+- What the Unreal MCP server offers for importing free assets' textures and models. Third-party ones have
+  import tools; Epic's own (5.8, experimental) still has to be checked in a running editor (phase 5). Until
+  then agents get plain file paths, which don't depend on it.
